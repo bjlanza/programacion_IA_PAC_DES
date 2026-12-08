@@ -79,6 +79,9 @@ En Codespaces: pestaña **Ports** → abrir cada puerto en el navegador.
 - [ ] **Grafana → dashboard *Salud del pipeline*** (datasource Prometheus) — paneles con datos de Redpanda, Flink,
       InfluxDB y Grafana (los de la API solo con `api` arrancado y los de la fila *Ingesta y cold path*
       solo con `bridge` y `writer` en marcha)
+- [ ] **Grafana → Alerting → Alert rules** — en la carpeta *ILERNA Smart-Industry* están las reglas *Máquina sobrecalentada* y
+      *Sin datos de telemetría* (provisionadas desde `config/grafana/provisioning/alerting/`); en *Contact points*, el webhook
+      *FastAPI webhook*
 - [ ] **Prometheus** (19090) — `/targets` con los targets en `UP`. Desde la terminal: `prom-targets`
       (columna `up`/`down`, job y error si lo hay). Los targets `fastapi`, `bridge` (:9101) y `writer` (:9102) estarán `down` mientras no estén en marcha `api`, `bridge` y `writer`
 - [ ] **Documentación** (8001) — tras lanzar `docs` se carga esta web con recarga automática
@@ -233,6 +236,14 @@ curl -s -H "Authorization: Token supersecrettoken" \
 
 - [ ] Aparece el bucket `sensores` ✅
 
+### Verificar la retención del bucket
+
+```bash
+dc exec influxdb influx bucket list --org ilerna --token supersecrettoken
+```
+
+- [ ] El bucket `sensores` muestra retención `168h0m0s` (7 días, `INFLUX_RETENTION=7d`; se aplica con `pipeline-init` y `pipeline-resume` también a un bucket ya existente) ✅
+
 ---
 
 ## Fase 8 — RustFS (S3)
@@ -337,6 +348,9 @@ streamlit run src/05_ui/app.py --server.port 8501
 - [ ] FastAPI `/machines/status` → lista de máquinas con temperatura y flag de alerta
 - [ ] Dashboard Streamlit (8501) → gauges de temperatura visibles
 - [ ] Dashboard pestaña "Alertas" → detecta máquinas sobre 80°C
+- [ ] Dashboard pestaña "Pipeline Health" → 7 tarjetas de servicio en verde (con `api` arrancada), jobs Flink RUNNING y, por topic, mensajes y lag por consumer group (los jobs CANCELED de relanzamientos anteriores son normales; FAILED no)
+- [ ] `sim-demo` (misma secuencia con `--seed 42`, ronda cada 0,5 s) genera datos y, tras unos minutos, `machine-004` supera 80 °C de forma recurrente (las demás, solo durante un episodio de anomalía)
+- [ ] Alertas de Grafana: con `api` arrancada y `sim-demo` en marcha, la regla *Máquina sobrecalentada* pasa por *Pending* a *Firing* y `curl -s http://localhost:8000/alerts/notifications` devuelve una notificación `firing` (después, `resolved`); la misma notificación aparece en la tabla "Notificaciones de Grafana" de Pipeline Health
 
 ---
 
@@ -433,6 +447,8 @@ s3 ls s3://datalake/parquet/ --recursive --human-readable
 - [ ] `compact --dry-run` lista los días a compactar y termina sin errores ✅
 - [ ] `compact` escribe `datalake/parquet/year=.../month=.../day=.../data_0.parquet` ✅
 - [ ] Repetir `compact` no duplica filas (es idempotente: reescribe la partición del día y elimina duplicados con `SELECT DISTINCT`; imprime una línea `Dedup`) ✅
+- [ ] `compact --prune-older-than 30 --dry-run` solo muestra los NDJSON que borraría (con más de 30 días y con su día ya en Parquet) y no borra nada ✅
+- [ ] En Streamlit pestaña "Lambda Query" → el botón **Compactar a Parquet ahora** (con «Solo simular» marcado y sin marcar) termina con el mensaje de éxito y, con formato Parquet, la query federada devuelve datos del cold path ✅
 - [ ] `compact` escribe primero en `_staging/parquet/<run>/` (fuera de `parquet/`), verifica el recuento de filas y solo entonces reemplaza las particiones antiguas; si falla, el Parquet anterior queda intacto y el código de salida es 1 ✅
 
 ### A3 — IsolationForest (Detección de Anomalías ML)
@@ -503,7 +519,9 @@ Marca solo si **todo lo anterior** está completado:
 **Aportaciones avanzadas:**
 - [ ] A1 — Hash-Chain: `sensors_verified` recibe mensajes íntegros, `sensors_invalid` detecta cadena rota
 - [ ] A2 — Lambda Cold Path: RustFS `datalake/clean/` contiene NDJSON particionado (Hive), DuckDB puede consultarlo con `read_json()`
-- [ ] A2b — Capa batch: `compact` genera Parquet en `datalake/parquet/`
+- [ ] A2b — Capa batch: `compact` genera Parquet en `datalake/parquet/` (también desde el botón de Lambda Query)
+- [ ] Retención: el bucket `sensores` de InfluxDB tiene `168h0m0s` (`INFLUX_RETENTION=7d`)
+- [ ] Alertas de Grafana: reglas cargadas y notificaciones recibidas en `GET /alerts/notifications` y en Pipeline Health
 - [ ] A3 — IsolationForest: modelo entrenado, predicción devuelve `failure_prob` y `interpretation`
 
 ---

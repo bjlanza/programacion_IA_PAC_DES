@@ -194,6 +194,7 @@ python src/01_ingestion/mqtt_to_redpanda_bridge.py
 
 # Terminal 2 — Simulador con hash-chaining + fallos (alias: sim)
 python src/01_ingestion/sensor_simulator.py --machines 5 --interval 2 --fault-rate 0.1
+# Demo reproducible y rápida (alias: sim-demo): --interval 0.5 --seed 42 --anomaly-rate 0.08
 
 # Terminal 3 — FastAPI — Hito 4 (alias: api)
 uvicorn src.api.main:app --host 0.0.0.0 --port 8000 --reload
@@ -265,6 +266,9 @@ curl -s http://localhost:8000/machines/status | python3 -m json.tool
 # Alertas activas
 curl -s http://localhost:8000/alerts | python3 -m json.tool
 
+# Notificaciones que Grafana ha enviado a la API (webhook)
+curl -s http://localhost:8000/alerts/notifications | python3 -m json.tool
+
 # Predicción IA para machine-004 (la que suele superar 80°C)
 curl -s "http://localhost:8000/machines/machine-004/predict?temperature_c=85.0" | python3 -m json.tool
 
@@ -283,7 +287,7 @@ Navega por las pestañas en orden:
 3. **⚠️ Alertas** → verificar que machine-004 genera alertas
 4. **🗄️ Lambda Query** → clic en "Ejecutar Query Federada" y ver unión hot+cold
 5. **🤖 IA Anomalías** → entrenar modelo y hacer predicciones
-6. **🏥 Pipeline Health** → estado de jobs Flink, topics Kafka y servicios
+6. **🏥 Pipeline Health** → 7 servicios, jobs Flink (FAILED frente a CANCELED), mensajes y lag por topic y notificaciones de Grafana
 7. **🔐 Hash Chain** → mensajes verificados y DLQ
 8. **🔬 Modelos Avanzados** → Prophet, RandomForest, CUSUM, K-Means
 9. **❓ Ayuda** → arquitectura, endpoints, comandos de arranque
@@ -465,6 +469,23 @@ GROUP BY device_id, TUMBLE(event_time, INTERVAL '1' MINUTE)
 
 El campo `alert` en InfluxDB vale `1` si `avg_temp_c > 80.0` (configurable con `ALERT_THRESHOLD`).
 
+### Alertas de Grafana: detección → notificación → visualización
+
+Además de la marca `alert` que calcula Flink, **Grafana Unified Alerting** evalúa cada minuto reglas sobre InfluxDB. Están
+provisionadas en `config/grafana/provisioning/alerting/` (carpeta **ILERNA Smart-Industry**):
+
+| Regla | Condición | `for` |
+|-------|-----------|-------|
+| **Máquina sobrecalentada** | `avg_temp_c` > 80 °C en los últimos 5 min (por máquina) | 1 min |
+| **Sin datos de telemetría** | ninguna ventana en `machine_stats` en los últimos 5 min | 2 min |
+
+El punto de contacto es un webhook a `http://workspace:8000/alerts/grafana`. El ciclo completo es:
+**detección** (Flink marca la ventana; Grafana evalúa la regla: *Normal → Pending → Firing*) → **notificación** (Grafana envía un
+`POST` a la API, primero `firing` y luego `resolved`) → **visualización** (pestaña **Pipeline Health** → "Notificaciones de Grafana",
+o `GET /alerts/notifications`). La API guarda las últimas 200 notificaciones en memoria: se pierden al reiniciarla, y solo
+llegan con la API arrancada. Si defines `ALERT_WEBHOOK_TOKEN` (desactivado por defecto) la API exige `Authorization: Bearer <token>`
+y hay que pasar la variable a los contenedores `grafana` y `workspace` y descomentar dos líneas en `contact-points.yml`.
+
 ### Escritura en InfluxDB (HTTP Line Protocol)
 
 ```
@@ -506,7 +527,9 @@ uvicorn src.api.main:app --host 0.0.0.0 --port 8000 --reload
 | GET    | `/machines/{id}`              | Historial de temperatura de una máquina             |
 | GET    | `/machines/{id}/predict`      | Predicción IsolationForest (IA Cloud); devuelve `model_used` |
 | POST   | `/model/predict_batch`        | Predicción en lote (hasta 1000 lecturas en una llamada) |
-| GET    | `/alerts`                     | Ventanas donde avg_temp_c superó el umbral          |
+| GET    | `/alerts`                     | Ventanas donde avg_temp_c superó el umbral (historial en InfluxDB) |
+| POST   | `/alerts/grafana`             | Webhook de Grafana: guarda sus notificaciones (últimas 200 en memoria; token opcional `ALERT_WEBHOOK_TOKEN`) |
+| GET    | `/alerts/notifications`       | Notificaciones recibidas de Grafana, la más reciente primero (`?status=firing\|resolved`, `?limit=1-200`) |
 | GET    | `/stats`                      | Estadísticas (media, min, max) por máquina          |
 | POST   | `/machines/publish`           | Publica lectura manual vía MQTT (espera el PUBACK; sin firma hash-chain, acaba en la DLQ) |
 | POST   | `/model/train`                | Entrena IsolationForest con datos de InfluxDB       |
@@ -567,7 +590,8 @@ streamlit run src/05_ui/app.py --server.port 8501
 
 **🗄️ Lambda Query** (Arquitectura Lambda)
 
-Botón que lanza una **query federada con DuckDB**:
+Incluye un expander **📦 Compactar a Parquet ahora** (día opcional y simulación `--dry-run`) que ejecuta `compact_to_parquet.py` desde
+el dashboard y refresca la lectura del Parquet. Botón que lanza una **query federada con DuckDB**:
 1. Consulta InfluxDB (hot path) → `pandas.DataFrame`
 2. Lee NDJSON de RustFS vía `read_json()` con `hive_partitioning=true` (cold path) → `pandas.DataFrame`
 3. DuckDB registra ambos DataFrames como tablas virtuales y hace `UNION ALL`
@@ -735,6 +759,10 @@ La Arquitectura Lambda divide el procesamiento en dos caminos paralelos:
 
 Ambos paths se combinan en la capa de consulta (DuckDB) para obtener una vista unificada.
 
+**Retención.** El hot path solo conserva los **últimos 7 días** en InfluxDB (`INFLUX_RETENTION=7d`, configurable; se aplica al crear
+el bucket y, en un bucket ya existente, con `pipeline-init` o `pipeline-resume`). El histórico largo vive en RustFS (NDJSON y
+Parquet): InfluxDB está pensado para consultas y alertas rápidas sobre datos recientes, no como almacén histórico.
+
 > **Nota de implementación**: El conector FileSystem de Flink requería JARs S3/Hadoop que
 > presentaban conflictos de dependencias en el entorno. El cold path se implementa como
 > un proceso Python independiente (`kafka_to_rustfs.py`) que produce resultados equivalentes.
@@ -826,10 +854,13 @@ El writer en streaming genera un fichero NDJSON pequeño por minuto: fácil de e
 compact                       # compacta todos los días: clean/*.json -> parquet/
 compact --day 2026-03-15      # solo un día
 compact --dry-run             # muestra filas y ficheros sin escribir
+compact --prune-older-than 30 # tras compactar con éxito, borra los NDJSON de más de 30 días cuyo día ya tiene Parquet
 s3 ls s3://datalake/parquet/ --recursive    # comprobar el resultado
 ```
 
-El script (`src/03_storage/compact_to_parquet.py`) imprime filas, ficheros y bytes antes/después con el ratio de compresión, y una línea `Dedup` con los duplicados eliminados (`SELECT DISTINCT`). Escribe primero en `_staging/parquet/<run>/` (fuera de `parquet/`), verifica el recuento de filas y solo entonces reemplaza las particiones antiguas; si algo falla, el Parquet anterior queda intacto y el código de salida es 1. Es idempotente: reejecutarlo reemplaza las particiones del día, no duplica filas. En la pestaña Lambda Query del dashboard puedes elegir "Formato cold path: Parquet" una vez ejecutado `compact`.
+El script (`src/03_storage/compact_to_parquet.py`) imprime filas, ficheros y bytes antes/después con el ratio de compresión, y una línea `Dedup` con los duplicados eliminados (`SELECT DISTINCT`). Escribe primero en `_staging/parquet/<run>/` (fuera de `parquet/`), verifica el recuento de filas y solo entonces reemplaza las particiones antiguas; si algo falla, el Parquet anterior queda intacto y el código de salida es 1. Es idempotente: reejecutarlo reemplaza las particiones del día, no duplica filas. En la pestaña Lambda Query del dashboard puedes elegir "Formato cold path: Parquet" una vez ejecutado `compact`; si aún no hay Parquet, la vista muestra "No hay Parquet en RustFS todavía" y basta con pulsar **Compactar a Parquet ahora** (o ejecutar `compact`) y repetir la consulta.
+
+La poda `--prune-older-than N` está desactivada por defecto. Solo actúa después de una compactación correcta, borra únicamente los NDJSON de `clean/` con más de N días **cuyo día ya existe en `parquet/`** (nunca un día sin compactar) y con `--dry-run` solo muestra lo que borraría.
 
 ---
 
@@ -1009,10 +1040,10 @@ DuckDB es un motor OLAP embebido (sin servidor), perfecto para análisis interac
 | `sensor_simulator.py` | `hashlib` | stdlib | SHA256 hash-chaining |
 | `mqtt_to_redpanda_bridge.py` | `paho-mqtt` | ≥2.0 | Suscripción MQTT |
 | `mqtt_to_redpanda_bridge.py` | `confluent-kafka` | latest | Productor Kafka idempotente |
-| `flink_normalization_job.py` | `apache-flink` | 1.18.0 | PyFlink Table API + UDF |
-| `flink_analytics_job.py` | `apache-flink` | 1.18.0 | Tumble Window + sink InfluxDB |
+| `flink_normalization_job.py` | `apache-flink` | 1.18.1 | PyFlink Table API + UDF |
+| `flink_analytics_job.py` | `apache-flink` | 1.18.1 | Tumble Window + sink InfluxDB |
 | `flink_analytics_job.py` | `urllib.request` | stdlib | HTTP Line Protocol a InfluxDB (sin deps extras) |
-| `flink_hash_verifier_job.py` | `apache-flink` | 1.18.0 | DataStream KeyedProcessFunction |
+| `flink_hash_verifier_job.py` | `apache-flink` | 1.18.1 | DataStream KeyedProcessFunction |
 | `kafka_to_rustfs.py` | `confluent-kafka`, `boto3` | latest | Consumidor Kafka → RustFS NDJSON (cold path) |
 | `src/api/main.py` | `fastapi`, `uvicorn` | latest | API REST asíncrona |
 | `src/api/main.py` | `influxdb-client` | latest | Consultas Flux a InfluxDB |

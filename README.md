@@ -40,7 +40,7 @@ Sistema de telemetría IoT con procesamiento en tiempo real para monitorización
                · Calcula: avg_temp_c, max_temp_c, count, alert (avg>80°C)
                · Escribe en InfluxDB vía Line Protocol (urllib, no SDK)
                        │
-                       ├──▶ [InfluxDB]  :18086  bucket=sensores
+                       ├──▶ [InfluxDB]  :18086  bucket=sensores (retención INFLUX_RETENTION, 7d por defecto)
                        │     measurement: machine_stats
                        │     tags: device_id
                        │     fields: avg_temp_c, max_temp_c, count, alert
@@ -48,7 +48,9 @@ Sistema de telemetría IoT con procesamiento en tiempo real para monitorización
                        │         ├──▶ [FastAPI]    :8000        ← Hito 4
                        │         │     GET  /machines/status
                        │         │     GET  /machines/{id}
-                       │         │     GET  /alerts
+                       │         │     GET  /alerts            (historial en InfluxDB)
+                       │         │     POST /alerts/grafana    (webhook de Grafana)
+                       │         │     GET  /alerts/notifications
                        │         │     POST /model/train
                        │         │     GET  /machines/{id}/predict
                        │         │     GET  /stats
@@ -57,6 +59,7 @@ Sistema de telemetría IoT con procesamiento en tiempo real para monitorización
                        │               Tiempo Real · Historial
                        │               Alertas · Lambda Query
                        │               IA Anomalías (IsolationForest)
+                       │               Pipeline Health (servicios, jobs, lag y notificaciones de Grafana)
                        │
                        └──▶ [kafka_to_rustfs.py]   ← Cold path (Python, no Flink)
                               · Consume sensors_clean (confluent_kafka)
@@ -70,7 +73,54 @@ Sistema de telemetría IoT con procesamiento en tiempo real para monitorización
                                       │   alias `compact` (capa batch)
                                       ▼
                               s3://datalake/parquet/year=.../month=.../day=.../  (Parquet)
+
+[Grafana]  alertas (Unified Alerting, provisionadas en config/grafana/provisioning/alerting/)
+        │  consultan InfluxDB cada minuto
+        └──▶ webhook POST http://workspace:8000/alerts/grafana ──▶ [FastAPI] (últimas 200 en memoria)
+                                                                      └──▶ UI: Pipeline Health → "Notificaciones de Grafana"
 ```
+
+### Arquitectura Lambda y retención
+
+- **Hot path (InfluxDB)**: medias de 1 minuto para consultas y alertas en segundos. El bucket conserva solo los
+  **últimos 7 días** (`INFLUX_RETENTION=7d`, configurable): InfluxDB borra solo lo más antiguo.
+- **Cold path (RustFS)**: el histórico largo vive en el data lake, primero como NDJSON (`clean/`) y, tras `compact`, como
+  Parquet (`parquet/`). La retención corta de InfluxDB es por tanto segura: nada se pierde, solo cambia dónde se consulta
+  (la pestaña Lambda Query une ambos caminos).
+- `INFLUX_RETENTION` se aplica al crear InfluxDB y también a un bucket ya existente cada vez que ejecutas `pipeline-init` o
+  `pipeline-resume`. Para comprobarlo: `dc exec influxdb influx bucket list --org ilerna --token supersecrettoken` debe mostrar `168h0m0s` (7 días) en el bucket `sensores`.
+- El NDJSON crece sin límite; `compact --prune-older-than N` lo recorta de forma opcional: tras una compactación correcta
+  borra solo los NDJSON de `clean/` con más de N días **cuyo día ya tiene Parquet** (nunca un día sin compactar) y con
+  `--dry-run` solo muestra qué borraría. Está desactivado por defecto. En el dashboard, la pestaña **Lambda Query** tiene el
+  botón **Compactar a Parquet ahora** (día opcional y simulación), equivalente a `compact [--day] [--dry-run]`; si al elegir
+  el formato Parquet aparece "No hay Parquet en RustFS todavía", compacta con `compact` o con ese botón y repite la consulta.
+
+### Pipeline Health (dashboard)
+
+La pestaña **Pipeline Health** muestra 7 tarjetas de servicio (FastAPI, InfluxDB, Flink, RustFS, Prometheus, Grafana y
+Redpanda), los jobs de Flink con su estado, los mensajes por topic y el **lag por consumer group**, los recursos de Flink y la
+tabla "Notificaciones de Grafana". Los jobs **FAILED** indican un fallo real; **CANCELED** es normal tras `flink-restart` o
+`pipeline-reset` (los jobs antiguos quedan cancelados y se lanzan otros nuevos).
+
+### Alertas de Grafana: detección → notificación → visualización
+
+1. **Detección.** Dos vías: el job de Flink marca `alert` cuando `avg_temp_c > 80` en cada ventana de 1 minuto (es lo que
+   lee `GET /alerts` desde InfluxDB) y las reglas de **Grafana Unified Alerting**, provisionadas en
+   `config/grafana/provisioning/alerting/` (carpeta **ILERNA Smart-Industry**, evaluación cada minuto):
+   - **Máquina sobrecalentada**: `avg_temp_c` máximo de los últimos 5 min por máquina por encima de 80 °C durante 1 min (`for: 1m`).
+   - **Sin datos de telemetría**: ninguna ventana en `machine_stats` en los últimos 5 min durante 2 min (`for: 2m`).
+2. **Notificación.** El punto de contacto de Grafana es un webhook hacia `http://workspace:8000/alerts/grafana`.
+   Grafana envía un aviso `firing` cuando la regla salta y otro `resolved` cuando se recupera.
+3. **Visualización.** La API guarda las últimas 200 notificaciones **en memoria** (se pierden al reiniciar la API) y las
+   sirve en `GET /alerts/notifications` (`?status=firing|resolved`, `?limit=1-200`). La pestaña **Pipeline Health** del
+   dashboard las muestra en la tabla "Notificaciones de Grafana" (más recientes primero).
+
+Las notificaciones solo llegan si la API está arrancada (alias `api`). `GET /alerts` no cambia: sigue devolviendo el historial de ventanas en alerta guardado en InfluxDB. Cada notificación
+recibida incrementa la métrica Prometheus `api_grafana_alerts_received_total{status}`.
+
+Autenticación opcional del webhook: si defines `ALERT_WEBHOOK_TOKEN` (desactivado por defecto), `POST /alerts/grafana` exige
+`Authorization: Bearer <token>`. Hay que pasar la variable a los contenedores `grafana` y `workspace` y descomentar las dos
+líneas `authorization_*` de `config/grafana/provisioning/alerting/contact-points.yml`.
 
 ## Servicios Docker
 
@@ -95,7 +145,7 @@ Sistema de telemetría IoT con procesamiento en tiempo real para monitorización
 > compatible con la API S3. Nombres actuales: servicio/hostname Docker `rustfs` (`S3_ENDPOINT=rustfs:9000`),
 > variables `S3_ENDPOINT`, `S3_ACCESS_KEY`, `S3_SECRET_KEY` y `S3_BUCKET`, cliente Python **boto3**
 > (cualquier librería S3 sirve), script `kafka_to_rustfs.py`, log `/tmp/writer.log` y consumer
-> group de Kafka `py-rustfs-writer`. Alias de desarrollo: `writer`, `s3-status`, `writer-log`, `compact` (capa batch: compacta el NDJSON a Parquet en `s3://datalake/parquet/`).
+> group de Kafka `py-rustfs-writer`. Alias de desarrollo: `writer`, `s3-status`, `writer-log`, `compact` (capa batch: compacta el NDJSON a Parquet en `s3://datalake/parquet/`; `--prune-older-than DIAS` borra después los NDJSON antiguos ya compactados).
 > Comprobar que responde: `python -c "import urllib.request;print(urllib.request.urlopen('http://rustfs:9000/health').status)"`.
 > La imagen no incluye el cliente `mc`.
 >
@@ -145,7 +195,7 @@ Sistema de telemetría IoT con procesamiento en tiempo real para monitorización
 │   │   ├── kafka_to_rustfs.py           # Cold path: sensors_clean → RustFS NDJSON (60s ventana)
 │   │   └── compact_to_parquet.py        # Capa batch: NDJSON → Parquet (alias `compact`)
 │   ├── api/
-│   │   ├── main.py                     # Hito 4: FastAPI REST (/machines, /alerts, /stats)
+│   │   ├── main.py                     # Hito 4: FastAPI REST (/machines, /alerts, /alerts/grafana, /stats)
 │   │   └── anomaly_model.py            # IsolationForest por máquina + modelo global de respaldo: train + predict (.state/isolation_forest.pkl)
 │   └── 05_ui/                          # Hito 4: Streamlit + DuckDB Lambda Query hot+cold
 │       ├── app.py                      # Punto de entrada: página, sidebar y reparto de pestañas
@@ -172,6 +222,10 @@ Sistema de telemetría IoT con procesamiento en tiempo real para monitorización
 │       └── provisioning/
 │           ├── datasources/
 │           │   └── datasources.yml     # InfluxDB (Flux) + Infinity (HTTP genérico)
+│           ├── alerting/
+│           │   ├── rules.yml           # Reglas: "Máquina sobrecalentada" y "Sin datos de telemetría"
+│           │   ├── contact-points.yml  # Webhook → http://workspace:8000/alerts/grafana
+│           │   └── policies.yml        # Política de notificación raíz
 │           └── dashboards/
 │               ├── provider.yml
 │               ├── telemetria.json     # Dashboard Telemetría IoT (InfluxDB: temperatura, alertas, throughput)
@@ -333,13 +387,14 @@ Codespace (log en `.state/reanudar.log`); comprueba con `pipeline-status` y desp
 | Alias | Qué hace |
 |---|---|
 | `sim` | Simulador de sensores (`--machines 5 --fault-rate 0.1`; admite `--seed`, `--anomaly-rate`, `--reset-chain`) |
+| `sim-demo` | Demo reproducible: `sim` con `--interval 0.5 --seed 42 --anomaly-rate 0.08` |
 | `bridge` | Puente MQTT → Redpanda (no se duplica si ya corre en background) |
 | `writer` | Cold path `kafka_to_rustfs.py` (en background: `writer &`; no se duplica) |
 | `api` | FastAPI en :8000 |
 | `ui` | Dashboard Streamlit en :8501 |
 | `nb` | JupyterLab en :8888 |
 | `docs` | Documentación web (MkDocs) en :8001 |
-| `compact` | Capa batch: NDJSON → Parquet en `s3://datalake/parquet/` (`--day YYYY-MM-DD`, `--dry-run`) |
+| `compact` | Capa batch: NDJSON → Parquet en `s3://datalake/parquet/` (`--day YYYY-MM-DD`, `--dry-run`, `--prune-older-than DIAS`) |
 
 **Pipeline**
 
@@ -432,6 +487,12 @@ python tests/check_grafana_endpoints.py
 
 # 6. Cold path: ¿qué hay en el bucket?
 python tests/list_datalake.py --preview      # o: s3 ls s3://datalake/ --recursive
+```
+
+Linting con ruff (sustituye a pyflakes):
+
+```bash
+uv run ruff check src jobs tests
 ```
 
 Tests con pytest (las marcas separan los que no necesitan servicios de los que sí):
@@ -793,6 +854,11 @@ Tras actualizar el repositorio hay que ejecutar **Rebuild Container** (la imagen
 | `INFLUX_TOKEN`    | `supersecrettoken`          | Token de autenticación InfluxDB  |
 | `S3_ENDPOINT`  | `rustfs:9000`                | Endpoint RustFS S3                |
 | `ALERT_THRESHOLD` | `80.0`                      | Temperatura de alerta (°C)       |
+| `ALERT_WEBHOOK_TOKEN` | *(sin definir)*         | Token Bearer opcional para `POST /alerts/grafana` (desactivado por defecto) |
+| `INFLUX_RETENTION` | `7d`                       | Retención del bucket de InfluxDB (`7d`, `72h`, `0` = infinita); se aplica en el init y en `pipeline-init`/`pipeline-resume` |
+| `PROMETHEUS_URL`  | `http://prometheus:9090`    | URL de Prometheus (tarjeta de Pipeline Health) |
+| `GRAFANA_URL`     | `http://grafana:3000`       | URL de Grafana (tarjeta de Pipeline Health) |
+| `REDPANDA_ADMIN_URL` | `http://redpanda:9644`   | Admin API de Redpanda (tarjeta de Pipeline Health) |
 | `S3_BUCKET`    | `datalake`                  | Bucket RustFS para histórico      |
 | `ANOMALY_MODEL_PATH` | `<repo>/.state/isolation_forest.pkl` | Fichero donde la API persiste el modelo IsolationForest |
 | `PRODUCE_RETRIES` | `5`                      | Reintentos del bridge si el buffer del productor Kafka está lleno |

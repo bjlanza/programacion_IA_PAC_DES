@@ -150,6 +150,18 @@ Retos que exigen modificar el sistema, medirlo y justificar decisiones. Parten d
 - **Pasos:** con el pipeline recibiendo datos, detén y reanuda el Codespace (alias `pipeline-resume`; para simular solo la parte de Flink, usa `flink-restart`). Consulta el cold path con DuckDB buscando pares `(device_id, ts)` repetidos y mira el estado con `pipeline-status` o `flink-status`. Cuantifica cuántos duplicados hay y en qué tramo temporal.
 - **Lo has conseguido si…** tu consulta localiza los duplicados y la deduplicación propuesta no elimina lecturas legítimas.
 
+### Tarea I11. Provocar una alerta de Grafana y seguirla hasta la UI
+
+`dificultad: media · tiempo: 45 min`
+
+- **Objetivo:** recorrer el ciclo completo detección → notificación → visualización.
+- **Pasos:**
+    1. Con el pipeline en marcha, arranca la API (`api`), el dashboard (`ui`) y `sim-demo` (la máquina `machine-004` supera 80 °C de forma recurrente).
+    2. En Grafana (:13000) abre **Alerting → Alert rules → ILERNA Smart-Industry** y observa la regla *Máquina sobrecalentada* pasar de *Normal* a *Pending* y a *Firing* (tarda unos minutos: evalúa cada minuto y exige `for: 1m`).
+    3. Comprueba la notificación en `curl -s 'http://localhost:8000/alerts/notifications?status=firing' | python3 -m json.tool` y en la pestaña **Pipeline Health → Notificaciones de Grafana** del dashboard.
+    4. Detén `sim-demo` (o espera a que baje la temperatura) y observa cómo la regla vuelve a *Normal* y llega una notificación `resolved`.
+- **Lo has conseguido si…** ves la misma alerta en Grafana, en `/alerts/notifications` y en la tabla de la UI, con estado `firing` y después `resolved`, y sabes explicar por qué la API pierde las notificaciones si la reinicias.
+
 ---
 
 ## Autoevaluación
@@ -164,5 +176,6 @@ Tras este nivel deberías ser capaz de:
 - [ ] Explicar cómo detecta la cadena hash una manipulación y sus límites.
 - [ ] Añadir tests con casos válidos, inválidos y límite, y ejecutarlos con pytest.
 - [ ] Detectar y proponer cómo tratar lecturas duplicadas tras reanudar el Codespace.
+- [ ] Provocar una alerta de Grafana y seguirla (Pending, Firing, Resolved) hasta la tabla de notificaciones de la UI.
 
 Siguiente nivel: [Tareas y preguntas avanzadas](08_retos_avanzados.md).

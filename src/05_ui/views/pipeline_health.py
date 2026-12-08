@@ -3,7 +3,8 @@
 Vista del dashboard Streamlit (src/05_ui/app.py). Comprueba por HTTP FastAPI,
 InfluxDB, Flink, RustFS, Prometheus, Grafana y Redpanda, lista los jobs de Flink con su estado, la existencia de
 los topics 'sensors_raw', 'sensors_clean', 'sensors_verified' y 'sensors_invalid',
-y los recursos del clúster Flink. Se refresca automáticamente.
+los recursos del clúster Flink y las notificaciones que Grafana envía a la API
+(webhook). Se refresca automáticamente.
 
 Variables de entorno (vía settings.py): INFLUX_URL, S3_ENDPOINT, FASTAPI_URL, FLINK_URL,
 PROMETHEUS_URL, GRAFANA_URL, REDPANDA_ADMIN_URL.
@@ -24,6 +25,7 @@ from settings import (
 )
 from datasources import (
     get_flink_jobs,
+    get_grafana_notifications,
     get_kafka_offsets,
     get_topic_stats,
     check_http_service,
@@ -31,7 +33,7 @@ from datasources import (
 
 
 def render() -> None:
-    """Dibuja la pestaña: servicios, jobs Flink, topics Kafka y recursos de Flink."""
+    """Dibuja la pestaña: servicios, jobs Flink, topics Kafka, recursos de Flink y notificaciones de Grafana."""
     st.subheader("🏥 Estado del Pipeline")
 
     if st.button("🔄 Actualizar estado", key="refresh_health"):
@@ -132,3 +134,27 @@ def render() -> None:
         r4.metric("Jobs en ejecución",       ov.get("jobs-running", "?"))
     except Exception:
         st.info("Flink overview no disponible")
+
+    st.divider()
+
+    # ── Notificaciones de Grafana ────────────────────────────
+    st.markdown("### Notificaciones de Grafana")
+    notifs = get_grafana_notifications(50)
+    if notifs is None:
+        st.info("API no disponible")
+    elif not notifs:
+        st.info("Aún no hay notificaciones: Grafana avisa a la API cuando una regla salta")
+    else:
+        filas = []
+        for n in notifs:
+            labels = n.get("labels") or {}
+            annotations = n.get("annotations") or {}
+            hora = pd.to_datetime(n.get("received_at"), utc=True, errors="coerce")
+            filas.append({
+                "hora": hora.strftime("%H:%M:%S") if pd.notna(hora) else "—",
+                "estado": n.get("status", "?"),
+                "regla": labels.get("alertname", "—"),
+                "device_id": labels.get("device_id", "—"),
+                "resumen": annotations.get("summary") or annotations.get("description") or "—",
+            })
+        st.dataframe(pd.DataFrame(filas), width='stretch', hide_index=True)

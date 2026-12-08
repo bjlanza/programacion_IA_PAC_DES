@@ -21,6 +21,9 @@ from settings import (
     REFRESH_SEC,
     FASTAPI_URL,
     FLINK_URL,
+    PROMETHEUS_URL,
+    GRAFANA_URL,
+    REDPANDA_ADMIN_URL,
     KAFKA_BROKER,
 )
 
@@ -104,9 +107,9 @@ def render() -> None:
     | **📡 Tiempo Real** | Temperatura actual de cada máquina. Indicadores con alerta si supera el umbral. |
     | **📈 Historial** | Serie temporal de temperatura normalizada. Selecciona una o varias máquinas. |
     | **⚠️ Alertas** | Registros donde la temperatura promedio superó el umbral configurado. |
-    | **🗄️ Lambda Query** | Query federada: combina InfluxDB (hot path) y RustFS (cold path) con DuckDB. |
+    | **🗄️ Lambda Query** | Query federada: combina InfluxDB (hot path, últimos 7 días por defecto) y RustFS (cold path, histórico largo) con DuckDB. Incluye el botón «Compactar a Parquet ahora». |
     | **🤖 IA Anomalías** | IsolationForest desde FastAPI. Envía todas las filas (máx. 1000) en una sola llamada y colorea por probabilidad de fallo. |
-    | **🏥 Pipeline Health** | Estado de servicios, jobs Flink activos y topics Kafka. |
+    | **🏥 Pipeline Health** | 7 tarjetas de servicio, jobs Flink (FAILED = fallo; CANCELED es normal tras `flink-restart` o `pipeline-reset`), mensajes y lag por topic y notificaciones de Grafana. |
     | **🔐 Hash Chain** | Integridad SHA256 por dispositivo. Muestra mensajes rechazados en el DLQ. |
     | **🔬 Modelos Avanzados** | Prophet (forecasting), RandomForest, CUSUM (cambio de régimen), K-Means (clustering). |
     """)
@@ -147,7 +150,9 @@ def render() -> None:
         ("GET",  "/health",          "Health check del servicio"),
         ("GET",  "/machines/status", "Estado actual de todas las máquinas"),
         ("GET",  "/machines/{id}",   "Detalle de una máquina específica"),
-        ("GET",  "/alerts",          "Últimas alertas activas"),
+        ("GET",  "/alerts",          "Últimas alertas activas (historial en InfluxDB)"),
+        ("POST", "/alerts/grafana",  "Webhook de Grafana: guarda sus notificaciones (últimas 200, en memoria)"),
+        ("GET",  "/alerts/notifications", "Notificaciones de Grafana recibidas (?status=firing|resolved, ?limit)"),
         ("GET",  "/stats",           "Estadísticas globales de las máquinas"),
         ("POST", "/model/train",     "Entrena el modelo IsolationForest con datos recientes"),
         ("GET",  "/model/status",    "Estado del modelo (entrenado o no, estadísticas, modelos por máquina)"),
@@ -184,6 +189,9 @@ def render() -> None:
             ("S3_BUCKET",  S3_BUCKET),
             ("FASTAPI_URL",   FASTAPI_URL),
             ("FLINK_URL",     FLINK_URL),
+            ("PROMETHEUS_URL", PROMETHEUS_URL),
+            ("GRAFANA_URL",   GRAFANA_URL),
+            ("REDPANDA_ADMIN_URL", REDPANDA_ADMIN_URL),
             ("KAFKA_BROKER",  KAFKA_BROKER),
             ("ALERT_THRESHOLD", str(ALERT_THRESHOLD)),
             ("REFRESH_SECONDS", str(REFRESH_SEC)),
@@ -207,6 +215,7 @@ source .devcontainer/init_pipeline.sh
 # 1. Simulador de sensores (publica en MQTT)
 python src/01_ingestion/sensor_simulator.py --machines 5 --fault-rate 0.1
 # alias: sim   ·   opciones: --seed N (repetible), --anomaly-rate R, --reset-chain
+# alias: sim-demo (demo reproducible: --interval 0.5 --seed 42 --anomaly-rate 0.08)
 
 # 2. Bridge MQTT → Redpanda
 python src/01_ingestion/mqtt_to_redpanda_bridge.py
@@ -225,7 +234,8 @@ python src/03_storage/kafka_to_rustfs.py
 
 # Capa batch: compactar el NDJSON a Parquet (datalake/parquet/)
 python src/03_storage/compact_to_parquet.py
-# alias: compact [--day YYYY-MM-DD] [--dry-run]
+# alias: compact [--day YYYY-MM-DD] [--dry-run] [--prune-older-than DIAS]
+# (también desde la pestaña Lambda Query: botón «Compactar a Parquet ahora»)
 
 # Ver el contenido del bucket sin consola web
 python tests/list_datalake.py --preview
@@ -247,7 +257,7 @@ streamlit run src/05_ui/app.py --server.port 8501
 
     | Grupo | Alias |
     |-------|-------|
-    | **Lanzadores** | `sim`, `bridge`, `writer`, `api` (:8000), `ui` (:8501), `nb` (:8888), `docs` (:8001), `compact` |
+    | **Lanzadores** | `sim`, `sim-demo`, `bridge`, `writer`, `api` (:8000), `ui` (:8501), `nb` (:8888), `docs` (:8001), `compact` |
     | **Pipeline** | `pipeline-init`, `pipeline-resume`, `pipeline-status`, `pipeline-reset` (destructivo), `pipeline-verify`, `pipeline-verify-db`, `pipeline-stop` (`bridge`, `writer` o `all`) |
     | **Flink** | `flink-jobs` (`--all`), `flink-status`, `flink-logs`, `flink-restart`, `flink-run`, `flink-tm-health` |
     | **S3 / RustFS** | `s3` (AWS CLI), `s3api`, `s3-web` (start, stop, status), `s3-status`, `writer-log` |

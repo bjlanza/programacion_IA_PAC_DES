@@ -9,8 +9,8 @@ Preguntas y respuestas organizadas por bloque temático, cubriendo los conceptos
 **¿Qué es la Arquitectura Lambda y cómo se aplica en este proyecto?**
 
 La Arquitectura Lambda combina dos paths de procesamiento:
-- **Hot path** (baja latencia): Flink → InfluxDB → consultas en segundos. Sirve para monitorización en tiempo real y alertas.
-- **Cold path** (alta escala): Flink/Python → RustFS JSON → consultas históricas. Sirve para análisis mensual y entrenamiento ML.
+- **Hot path** (baja latencia): Flink → InfluxDB → consultas en segundos. Sirve para monitorización en tiempo real y alertas. InfluxDB retiene solo los últimos 7 días (`INFLUX_RETENTION`).
+- **Cold path** (alta escala): Flink/Python → RustFS JSON → consultas históricas. Sirve para análisis mensual y entrenamiento ML. Es donde vive el histórico largo (NDJSON y, tras `compact`, Parquet).
 - **Serving layer**: DuckDB ejecuta un `UNION ALL` en memoria combinando ambas fuentes sin mover datos.
 
 ---
@@ -167,7 +167,9 @@ NDJSON (un JSON por línea) no requiere dependencias externas para escribir: bas
 | `GET /machines/status` | Última lectura normalizada de cada máquina + alerta |
 | `GET /machines/{id}` | Historial de temperatura de una máquina |
 | `GET /machines/{id}/predict` | Predicción de anomalía con IsolationForest (modelo de la máquina o global; campo `model_used`) |
-| `GET /alerts` | Ventanas donde avg > umbral |
+| `GET /alerts` | Ventanas donde avg > umbral (historial en InfluxDB) |
+| `POST /alerts/grafana` | Webhook de Grafana: guarda sus notificaciones (últimas 200, en memoria) |
+| `GET /alerts/notifications` | Notificaciones de Grafana recibidas (`?status`, `?limit`) |
 | `GET /stats` | Estadísticas globales (media, min, max) |
 | `POST /model/train` | Entrena IsolationForest con datos históricos (un modelo por máquina y uno global) |
 | `GET /model/status` | Estado del modelo (`device_models`, `fallback`) |

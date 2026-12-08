@@ -39,6 +39,10 @@ Debe mostrar exactamente **3 jobs RUNNING**:
 flink-jobs --all
 ```
 
+> **FAILED vs CANCELED.** `FAILED` indica un error real (mira `flink-logs`). `CANCELED` es normal tras `flink-restart` o
+> `pipeline-reset`: los jobs antiguos quedan cancelados y se lanzan otros nuevos. La pestaña **Pipeline Health** del dashboard
+> los cuenta por separado.
+
 ### Ver jobs con nombre y estado (filtra terminados)
 ```bash
 curl -s http://jobmanager:8081/jobs/overview | python3 -c "
@@ -168,6 +172,12 @@ curl -s -X POST 'http://influxdb:8086/api/v2/query?org=ilerna' \
 
 ---
 
+### Comprobar la retención del bucket (INFLUX_RETENTION)
+```bash
+dc exec influxdb influx bucket list --org ilerna --token supersecrettoken
+# El bucket "sensores" debe mostrar 168h0m0s (7 días). Se reaplica con pipeline-init / pipeline-resume.
+```
+
 ## 4. RustFS (Cold Path)
 
 ### Ver archivos en el datalake
@@ -238,6 +248,16 @@ Causas más comunes:
 2. **Analytics job recién reiniciado** — Espera 2-3 min: cada punto es una ventana Tumble de 1 min que solo se escribe al cerrar (watermark de 10 s).
 3. **Jobs Flink caídos** — Verificar con `flink-jobs` y relanzar con `flink-restart`.
 
+### Reglas de alerta de Grafana
+```bash
+# Reglas provisionadas: "Máquina sobrecalentada" y "Sin datos de telemetría" (carpeta ILERNA Smart-Industry)
+curl -s 'http://admin:Ilerna_Programaci0n@grafana:3000/api/v1/provisioning/alert-rules' | python3 -m json.tool | grep '"title"'
+```
+En la UI de Grafana (:13000) están en **Alerting → Alert rules**; el punto de contacto (webhook a la API) en
+**Alerting → Contact points**. Si activas `ALERT_WEBHOOK_TOKEN` en la API, pásalo también a los contenedores `grafana` y
+`workspace` y descomenta las líneas `authorization_*` de `config/grafana/provisioning/alerting/contact-points.yml`; sin eso,
+la API responde 401 a Grafana.
+
 ### Ver el error real de cada panel
 
 ```bash
@@ -275,6 +295,18 @@ curl -s http://localhost:8000/machines/status | python3 -m json.tool
 ```bash
 curl -s http://localhost:8000/alerts | python3 -m json.tool
 ```
+
+### Notificaciones de Grafana recibidas por la API
+```bash
+curl -s 'http://localhost:8000/alerts/notifications?limit=5' | python3 -m json.tool
+curl -s 'http://localhost:8000/alerts/notifications?status=firing' | python3 -m json.tool
+```
+
+La API guarda las últimas 200 notificaciones **en memoria** (se pierden al reiniciar la API) y solo recibe avisos con la API
+arrancada (`api`). `/alerts` es otra cosa: el historial de ventanas en alerta guardado en InfluxDB. Si no llega nada, revisa que
+las reglas estén cargadas en Grafana y que el contacto apunte a `http://workspace:8000/alerts/grafana`
+(ver sección 5, "Reglas de alerta de Grafana"). Cada aviso recibido incrementa `api_grafana_alerts_received_total`
+en `/metrics`.
 
 > Si `/machines/status` devuelve `{"detail":"'_time'"}`, es un KeyError en el mapeo de campos de InfluxDB. Verificar que el analytics job esté escribiendo correctamente.
 
@@ -348,13 +380,14 @@ Seguir este orden cuando el pipeline no funciona:
 | Alias/Comando | Descripción |
 |---|---|
 | `sim` | Simulador de sensores (5 máquinas; admite `--seed`, `--anomaly-rate`, `--reset-chain`) |
+| `sim-demo` | Demo reproducible: `sim` con `--interval 0.5 --seed 42 --anomaly-rate 0.08` |
 | `bridge` | Puente MQTT → Redpanda |
 | `writer` | Writer Python directo sensors_clean → RustFS (cold path) |
 | `api` | Lanza FastAPI en :8000 |
 | `ui` | Lanza Streamlit en :8501 |
 | `nb` | JupyterLab en :8888 |
 | `docs` | Documentación web (MkDocs) en :8001 |
-| `compact` | Capa batch: NDJSON -> Parquet en `s3://datalake/parquet/` (`--day`, `--dry-run`) |
+| `compact` | Capa batch: NDJSON -> Parquet en `s3://datalake/parquet/` (`--day`, `--dry-run`, `--prune-older-than DIAS`) |
 | `pipeline-init` | Inicializa el pipeline la primera vez (`source .devcontainer/init_pipeline.sh`) |
 | `pipeline-resume` | Reanuda sin borrar datos (jobs desde su último checkpoint y procesos) |
 | `pipeline-status` | Panel de estado de todo el pipeline |

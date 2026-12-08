@@ -43,6 +43,7 @@ Requieren haber practicado los niveles [básico](06_retos_basicos.md) e [interme
 16. **Modelo de amenazas.** Con las credenciales de demostración incluidas en `.devcontainer/.env.example`, ¿qué amenazas son reales en el Codespace y cuáles en un despliegue real? Ordena los riesgos por impacto y probabilidad.
 17. **Observabilidad.** ¿Qué diferencia hay entre una alerta basada en síntomas (lag alto) y una basada en causas (CPU alta)? ¿Cuál preferirías para paginar a una persona?
 18. **Coste.** ¿Cómo estimarías el coste mensual de ejecutar este stack en un proveedor cloud y qué servicios gestionados sustituirían a cada contenedor?
+19. **Retención corta en el hot path.** InfluxDB conserva solo 7 días (`INFLUX_RETENTION`) y el histórico largo vive en RustFS. ¿Por qué tiene sentido esa división (coste, rendimiento de las consultas, finalidad de cada capa)? ¿Qué cambia en la consulta federada de Lambda Query y qué riesgo aparece si además podas el NDJSON con `compact --prune-older-than` (qué garantiza la herramienta y qué debes comprobar tú antes de borrar)?
 
 ---
 
@@ -155,6 +156,7 @@ Tras este nivel deberías ser capaz de:
 - [ ] Escribir una regla de alerta en Prometheus y razonar su umbral y su `for:`.
 - [ ] Estimar recursos y volumen al escalar de 10 a 1.000 máquinas.
 - [ ] Priorizar riesgos de seguridad y operación sin exponer secretos.
+- [ ] Justificar la retención corta del hot path frente al histórico largo del cold path y razonar las consecuencias de podar el NDJSON compactado.
 - [ ] Escribir pruebas automáticas que verifiquen invariantes del simulador y de la cadena hash, y separar las que necesitan el stack.
 
 Si quieres repasar, vuelve a los niveles [básico](06_retos_basicos.md) e [intermedio](07_retos_intermedios.md).

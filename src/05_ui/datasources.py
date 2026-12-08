@@ -625,3 +625,24 @@ def check_http_service(url: str) -> tuple[bool, str]:
         return r.ok, "OK" if r.ok else f"HTTP {r.status_code}"
     except Exception:
         return False, "Sin respuesta"
+
+
+@st.cache_data(ttl=10, show_spinner=False)
+def get_grafana_notifications(limit: int = 50) -> list | None:
+    """Notificaciones de Grafana recibidas por la API (``GET /alerts/notifications``).
+
+    Cacheado 10 s; nunca lanza.
+
+    Args:
+        limit: Máximo de notificaciones a pedir (1-200).
+
+    Returns:
+        Lista de alertas (la más reciente primero) tal como las devuelve la API,
+        o ``None`` si la API no está disponible.
+    """
+    try:
+        r = requests.get(f"{FASTAPI_URL}/alerts/notifications", params={"limit": limit}, timeout=3)
+        r.raise_for_status()
+        return r.json().get("alerts", [])
+    except Exception:
+        return None

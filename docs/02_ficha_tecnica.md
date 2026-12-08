@@ -15,15 +15,15 @@
 | Proceso       | `flink_normalization_job` | PyFlink Table API  | N/A            | N/A            | **Hito 2**: Normaliza temperatura a °C (UDF to_celsius). sensors_raw → sensors_clean / sensors_invalid. |
 | Proceso       | `flink_analytics_job`     | PyFlink Table API  | N/A            | N/A            | **Hito 3**: Tumble Window 1 min. AVG/MAX + alertas > 80°C → InfluxDB. |
 | Proceso       | `kafka_to_rustfs`    | Python + confluent-kafka| N/A            | N/A            | **A2**: Cold path Lambda. sensors_clean → RustFS NDJSON particionado por año/mes/día/hora. Arranca como proceso Python (no Flink). |
-| Proceso       | `compact_to_parquet` | Python + DuckDB (alias `compact`) | N/A | N/A         | **Capa batch**: compacta el NDJSON de `datalake/clean/` en Parquet (zstd) particionado por día en `datalake/parquet/`. Idempotente; se lanza a mano. |
-| Storage       | `influxdb`          | InfluxDB 2.x            | **18086**      | 8086           | Series temporales. Measurement `machine_stats` (Hot Path).    |
+| Proceso       | `compact_to_parquet` | Python + DuckDB (alias `compact`) | N/A | N/A         | **Capa batch**: compacta el NDJSON de `datalake/clean/` en Parquet (zstd) particionado por día en `datalake/parquet/`. Idempotente; se lanza a mano (`compact`) o desde el botón de Lambda Query. `--prune-older-than N` borra opcionalmente los NDJSON antiguos ya compactados. |
+| Storage       | `influxdb`          | InfluxDB 2.x            | **18086**      | 8086           | Series temporales. Measurement `machine_stats` (Hot Path). Retención 7 d (`INFLUX_RETENTION`). |
 | Storage       | `rustfs`            | RustFS 1.0.6 (S3)       | **19000**      | 9000           | API S3. Bucket `datalake/clean/` con archivos NDJSON (Cold Path). |
 | Storage       | `rustfs`            | Consola web RustFS      | **19001**      | 9001           | Consola del mismo contenedor. En Codespaces el login puede fallar (SignatureDoesNotMatch tras el proxy). |
 | Storage       | `s3-web`            | s3manager v0.13.0       | **19002**      | 19002          | Cliente web S3 de solo lectura. Lo lanza `init_pipeline.sh` con `docker run` compartiendo la red del devcontainer (`--network container:workspace`): no publica puertos en el host. |
-| Servicio      | `fastapi`           | Python + Uvicorn        | **8000**      | 8000           | API REST: estado de máquinas, alertas, historial, predict (IsolationForest), model/train, model/predict_batch. |
+| Servicio      | `fastapi`           | Python + Uvicorn        | **8000**      | 8000           | API REST: estado de máquinas, alertas (historial y webhook de Grafana `/alerts/grafana`, `/alerts/notifications`), historial, predict (IsolationForest), model/train, model/predict_batch. |
 | Analítica     | `streamlit`         | Python Framework        | **8501**      | 8501           | Dashboard: tiempo real, historial, alertas, Lambda Query, IA Anomalías, Pipeline Health, Hash Chain, Modelos Avanzados, Ayuda. |
 | Analítica     | `duckdb`            | OLAP In-process         | N/A            | N/A            | Motor SQL embebido. Lee NDJSON desde RustFS vía extensión `httpfs` con `hive_partitioning=true`. |
-| Visualización | `grafana`           | Grafana 12.x            | **13000**      | 3000           | Dashboards provisioned: Telemetría IoT (InfluxDB/Flux) + Redpanda / Kafka (Infinity: Admin API y API de Redpanda Console). |
+| Visualización | `grafana`           | Grafana 12.x            | **13000**      | 3000           | Dashboards provisioned: Telemetría IoT (InfluxDB/Flux) + Redpanda / Kafka (Infinity: Admin API y API de Redpanda Console). Alertas provisioned (Unified Alerting) con webhook a la API. |
 | Métricas      | `prometheus`        | Prometheus v3.16        | **19090**      | 9090           | Métricas de la infraestructura (retención 6 h / 512 MB, límite 300 MB de RAM). Recoge cada 15 s: Redpanda (`redpanda:9644/public_metrics`), Flink (reporter Prometheus, `jobmanager:9249` y `taskmanager:9249`), InfluxDB (`/metrics`), Grafana (`/metrics`), FastAPI (`workspace:8000/metrics`, solo con la API arrancada) y los procesos `bridge` (`workspace:9101`) y `writer` (`workspace:9102`), que solo están `UP` mientras esos procesos corren. Dashboard de Grafana "Salud del pipeline" (incluye la fila "Ingesta y cold path"). Configuración: `.devcontainer/prometheus/prometheus.yml`. |
 | IDE           | `jupyterlab`        | Jupyter                 | **8888**      | 8888           | Notebooks para exploración de datos y prototipado de IA.      |
 | Documentación | `mkdocs` (alias `docs`) | MkDocs Material     | **8001**       | 8001           | Esta documentación en local con recarga automática (`mkdocs serve -a 0.0.0.0:8001`). **No es un contenedor**: es un proceso del workspace que se lanza con el alias `docs`, igual que `api`, `ui` y `nb`. |
@@ -196,7 +196,7 @@ Base de datos de series temporales (TSDB) optimizada para escrituras de alta fre
 - **Line Protocol**: formato de escritura en texto plano eficiente: `measurement,tag=val field=val timestamp_ns`.
 - **Lenguaje Flux**: DSL funcional propio de InfluxDB 2.x para consultas. Más expresivo que InfluxQL: permite `pivot()`, `join()`, funciones de ventana y agregaciones complejas. En este proyecto Flink escribe vía HTTP Line Protocol usando `urllib.request` (sin dependencias externas en el contenedor Flink).
 
-Organización: bucket `sensores`, org `ilerna`, token `supersecrettoken`. Retención: infinita (configuración de desarrollo).
+Organización: bucket `sensores`, org `ilerna`, token `supersecrettoken`. Retención: **7 días** por defecto (variable `INFLUX_RETENTION`, `7d`; `0` = infinita). Se aplica al crear InfluxDB (`DOCKER_INFLUXDB_INIT_RETENTION`) y, en un bucket ya existente, con `pipeline-init` y `pipeline-resume` (`influx bucket update`). Es la parte *hot* de la arquitectura Lambda: el histórico largo vive en RustFS, así que la retención corta no pierde información.
 
 ---
 
@@ -234,7 +234,7 @@ Motor SQL analítico embebido (in-process). No requiere servidor: se instancia c
 
 **Uvicorn** es el servidor ASGI de referencia. Configurado con `--reload` en desarrollo (hot-reload al editar `main.py`) y `--host 0.0.0.0` para aceptar conexiones desde otros contenedores y desde el host en Codespaces.
 
-Endpoints implementados: `GET /health`, `GET /machines/status`, `GET /machines/{id}`, `GET /machines/{id}/predict`, `GET /alerts`, `GET /stats`, `POST /model/train`, `GET /model/status`, `POST /model/predict_batch` (hasta 1000 lecturas), `POST /machines/publish` (espera el PUBACK; el mensaje no lleva firma hash-chain y acaba en la DLQ `sensors_invalid`). `device_id` se valida con `^[A-Za-z0-9_-]{1,64}$` (422 si no cumple).
+Endpoints implementados: `GET /health`, `GET /machines/status`, `GET /machines/{id}`, `GET /machines/{id}/predict`, `GET /alerts`, `POST /alerts/grafana`, `GET /alerts/notifications`, `GET /stats`, `POST /model/train`, `GET /model/status`, `POST /model/predict_batch` (hasta 1000 lecturas), `POST /machines/publish` (espera el PUBACK; el mensaje no lleva firma hash-chain y acaba en la DLQ `sensors_invalid`). `device_id` se valida con `^[A-Za-z0-9_-]{1,64}$` (422 si no cumple).
 
 ---
 
@@ -246,9 +246,9 @@ El dashboard tiene **9 pestañas**:
 1. **Tiempo Real** — gauges con `st.metric`, refresco automático cada 5 s.
 2. **Historial** — serie temporal de `avg_temp_c` por `device_id` con Plotly `go.Scatter`.
 3. **Alertas** — scatter plot de eventos `alert=1` con `plotly.express.scatter`.
-4. **Lambda Query** — DuckDB UNION ALL entre InfluxDB y RustFS, con botón de ejecución manual.
+4. **Lambda Query** — DuckDB UNION ALL entre InfluxDB y RustFS, con botón de ejecución manual y botón «Compactar a Parquet ahora».
 5. **IA Anomalías** — entrenamiento de IsolationForest vía `POST /model/train`, predictor interactivo con `st.slider`.
-6. **Pipeline Health** — estado de jobs Flink (API Flink REST), topics Kafka y servicios.
+6. **Pipeline Health** — 7 tarjetas de servicio (FastAPI, InfluxDB, Flink, RustFS, Prometheus, Grafana, Redpanda), jobs Flink (API Flink REST; FAILED frente a CANCELED, normal tras `flink-restart` o `pipeline-reset`), mensajes y lag por consumer group de cada topic, y la tabla de notificaciones de Grafana (`GET /alerts/notifications`).
 7. **Hash Chain** — mensajes verificados/inválidos del DLQ con estadísticas de integridad.
 8. **Modelos Avanzados** — Prophet (predicción temporal), RandomForest, CUSUM, K-Means.
 9. **Ayuda** — arquitectura del sistema, endpoints, comandos de arranque, tabla de puertos.
@@ -294,6 +294,15 @@ Plataforma de observabilidad open-source. En este proyecto se usan dos dashboard
   API REST de Redpanda Console (`redpanda-console:8080/api/topics/{topic}/partitions`, campo `waterMarkHigh`).
 - Tabla de definición de topics: datos fijos (inline).
 - Cada host consultado debe estar en `allowedHosts` del datasource Infinity (`datasources.yml`).
+
+**Alertas** (`config/grafana/provisioning/alerting/`, Unified Alerting): carpeta *ILERNA Smart-Industry*, evaluación cada minuto sobre InfluxDB.
+- *Máquina sobrecalentada*: `avg_temp_c` > 80 °C en los últimos 5 min durante 1 min (`for: 1m`).
+- *Sin datos de telemetría*: ninguna ventana en `machine_stats` en los últimos 5 min durante 2 min (`for: 2m`).
+- Punto de contacto: webhook a `http://workspace:8000/alerts/grafana`. La API guarda las últimas 200 notificaciones en memoria
+  (`GET /alerts/notifications`, `?status`, `?limit`; se pierden al reiniciar la API) y cuenta cada una en la métrica
+  `api_grafana_alerts_received_total`. Con `ALERT_WEBHOOK_TOKEN` (opcional, desactivado por defecto) el webhook exige
+  `Authorization: Bearer`; hay que pasar la variable a `grafana` y `workspace` y descomentar dos líneas de `contact-points.yml`.
+- Bucle completo: detección (Flink / Grafana) → notificación (webhook) → visualización (Pipeline Health del dashboard).
 
 **Diagnóstico**: `python tests/check_grafana_panels.py` ejecuta la consulta de cada panel por `/api/ds/query` y
 muestra el error real; `python tests/check_grafana_endpoints.py` comprueba los endpoints y campos que usan.
@@ -432,5 +441,5 @@ Si cualquier mensaje intermedio se modifica, su hash recalculado difiere del que
 | ID | Nombre                     | Archivos clave                                               | Descripción técnica                                                                                  |
 |----|----------------------------|--------------------------------------------------------------|------------------------------------------------------------------------------------------------------|
 | A1 | Hash-Chain SHA256          | `sensor_simulator.py`, `flink_hash_verifier_job.py`, `src/processing/hash_chain.py` | El simulador encadena mensajes con SHA256 (prev_hash→hash). Flink verifica la cadena con `ValueState` keyed por device_id. Mensajes íntegros → `sensors_verified`, tampered → `sensors_invalid`. |
-| A2 | Lambda Architecture JSON   | `src/03_storage/kafka_to_rustfs.py`, `src/05_ui/views/lambda_query.py` | Cold path: proceso Python consume `sensors_clean` y escribe NDJSON con particionado Hive en RustFS. DuckDB en Streamlit consulta ambos paths con `UNION ALL`. Ventana de escritura: 60 segundos. La capa batch `compact_to_parquet.py` (alias `compact`) convierte el NDJSON en Parquet por día. |
+| A2 | Lambda Architecture JSON   | `src/03_storage/kafka_to_rustfs.py`, `src/05_ui/views/lambda_query.py` | Cold path: proceso Python consume `sensors_clean` y escribe NDJSON con particionado Hive en RustFS. DuckDB en Streamlit consulta ambos paths con `UNION ALL`. Ventana de escritura: 60 segundos. La capa batch `compact_to_parquet.py` (alias `compact`, o botón en Lambda Query) convierte el NDJSON en Parquet por día; `--prune-older-than N` poda opcionalmente el NDJSON ya compactado. InfluxDB (hot) retiene solo 7 días (`INFLUX_RETENTION`); el histórico largo vive en RustFS. |
 | A3 | IsolationForest ML         | `src/api/main.py` (FastAPI), `src/05_ui/views/ai_anomalies.py` | Singleton `AnomalyDetector` con `IsolationForest(contamination=0.1)`. Entrena con histórico de InfluxDB. Devuelve `is_anomaly`, `failure_prob ∈ [0,1]`, `interpretation`. Un modelo por máquina (≥30 muestras) con modelo global de respaldo; pickle persistence en `.state/isolation_forest.pkl`; `POST /model/predict_batch` para lotes. |

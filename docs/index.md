@@ -58,7 +58,7 @@ de los datos. Proyecto docente del *Curso de Especialización en Inteligencia Ar
                · Calcula: avg_temp_c, max_temp_c, count, alert (avg>80°C)
                · Escribe en InfluxDB vía Line Protocol (urllib, no SDK)
                        │
-                       ├──▶ [InfluxDB]  :18086  bucket=sensores
+                       ├──▶ [InfluxDB]  :18086  bucket=sensores (retención INFLUX_RETENTION, 7d por defecto)
                        │     measurement: machine_stats
                        │     tags: device_id
                        │     fields: avg_temp_c, max_temp_c, count, alert
@@ -66,7 +66,9 @@ de los datos. Proyecto docente del *Curso de Especialización en Inteligencia Ar
                        │         ├──▶ [FastAPI]    :8000        ← Hito 4
                        │         │     GET  /machines/status
                        │         │     GET  /machines/{id}
-                       │         │     GET  /alerts
+                       │         │     GET  /alerts            (historial en InfluxDB)
+                       │         │     POST /alerts/grafana    (webhook de Grafana)
+                       │         │     GET  /alerts/notifications
                        │         │     POST /model/train
                        │         │     GET  /machines/{id}/predict
                        │         │     GET  /stats
@@ -75,6 +77,7 @@ de los datos. Proyecto docente del *Curso de Especialización en Inteligencia Ar
                        │               Tiempo Real · Historial
                        │               Alertas · Lambda Query
                        │               IA Anomalías (IsolationForest)
+                       │               Pipeline Health (servicios, jobs, lag y notificaciones de Grafana)
                        │
                        └──▶ [kafka_to_rustfs.py]   ← Cold path (Python, no Flink)
                               · Consume sensors_clean (confluent_kafka)
@@ -88,7 +91,13 @@ de los datos. Proyecto docente del *Curso de Especialización en Inteligencia Ar
                                       │   alias `compact` (capa batch)
                                       ▼
                               s3://datalake/parquet/year=.../month=.../day=.../  (Parquet)
+
+[Grafana]  alertas provisionadas (config/grafana/provisioning/alerting/)
+        └──▶ webhook POST http://workspace:8000/alerts/grafana ──▶ [FastAPI] ──▶ UI: Pipeline Health
 ```
+
+El hot path (InfluxDB) conserva solo los últimos 7 días (`INFLUX_RETENTION`); el histórico largo vive en RustFS
+(NDJSON y Parquet).
 
 ## Abrir el Codespace
 
