@@ -293,11 +293,16 @@ Escribe el comando Python para listar todos los objetos del bucket `datalake` co
 <summary>Solución</summary>
 
 ```python
-from minio import Minio
+import boto3
+from botocore.config import Config
 
-c = Minio("minio:9000", access_key="admin", secret_key="Ilerna_Programaci0n", secure=False)
-for obj in c.list_objects("datalake", prefix="clean/", recursive=True):
-    print(f"{obj.object_name}  {obj.size/1024:.1f} KB")
+c = boto3.client("s3", endpoint_url="http://rustfs:9000", aws_access_key_id="admin",
+                 aws_secret_access_key="Ilerna_Programaci0n", region_name="us-east-1",
+                 config=Config(signature_version="s3v4", s3={"addressing_style": "path"}))
+paginador = c.get_paginator("list_objects_v2")
+for pagina in paginador.paginate(Bucket="datalake", Prefix="clean/"):
+    for obj in pagina.get("Contents", []):
+        print(f"{obj['Key']}  {obj['Size']/1024:.1f} KB")
 ```
 </details>
 
@@ -316,7 +321,7 @@ import duckdb
 conn = duckdb.connect()
 conn.execute("INSTALL httpfs; LOAD httpfs;")
 conn.execute("""
-    SET s3_endpoint          = 'minio:9000';
+    SET s3_endpoint          = 'rustfs:9000';
     SET s3_access_key_id     = 'admin';
     SET s3_secret_access_key = 'Ilerna_Programaci0n';
     SET s3_use_ssl           = false;
@@ -377,7 +382,7 @@ client.close()
 conn = duckdb.connect()
 conn.execute("INSTALL httpfs; LOAD httpfs;")
 conn.execute("""
-    SET s3_endpoint='minio:9000'; SET s3_access_key_id='admin';
+    SET s3_endpoint='rustfs:9000'; SET s3_access_key_id='admin';
     SET s3_secret_access_key='Ilerna_Programaci0n';
     SET s3_use_ssl=false; SET s3_url_style='path';
 """)
@@ -534,12 +539,15 @@ print(f'  Registros: {total}')
 "
 
 echo ""
-echo "=== 4. MINIO COLD PATH ==="
+echo "=== 4. RUSTFS COLD PATH ==="
 python3 -c "
-from minio import Minio
-c=Minio('minio:9000',access_key='admin',secret_key='Ilerna_Programaci0n',secure=False)
-objs=list(c.list_objects('datalake',prefix='clean/',recursive=True))
-total_kb=sum(o.size for o in objs)/1024
+import boto3
+from botocore.config import Config
+c = boto3.client('s3', endpoint_url='http://rustfs:9000', aws_access_key_id='admin',
+                 aws_secret_access_key='Ilerna_Programaci0n', region_name='us-east-1',
+                 config=Config(signature_version='s3v4', s3={'addressing_style': 'path'}))
+objs = c.list_objects_v2(Bucket='datalake', Prefix='clean/').get('Contents', [])
+total_kb = sum(o['Size'] for o in objs) / 1024
 print(f'  Ficheros: {len(objs)}  |  Tamaño total: {total_kb:.0f} KB')
 " 2>/dev/null || echo "  RustFS no accesible"
 ```

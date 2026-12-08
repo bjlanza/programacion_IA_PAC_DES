@@ -25,14 +25,14 @@ def render() -> None:
     | Path | Tecnología | Latencia | Uso |
     |------|-----------|----------|-----|
     | **Hot** (tiempo real) | Flink → InfluxDB | segundos | Alertas, monitorización |
-    | **Cold** (histórico) | `kafka_to_minio.py` → RustFS (NDJSON) | minutos | Análisis mensual, ML |
+    | **Cold** (histórico) | `kafka_to_rustfs.py` → RustFS (NDJSON) | minutos | Análisis mensual, ML |
 
     **DuckDB** actúa como capa de consulta unificada: hace `UNION ALL` de ambas fuentes
     en memoria sin mover datos, gracias a la extensión `httpfs` para S3.
     """)
     st.caption(
         "Hot = medias de 1 min por máquina (InfluxDB, escritas por Flink). "
-        "Cold = lecturas individuales (NDJSON en RustFS, escritas por kafka_to_minio.py). "
+        "Cold = lecturas individuales (NDJSON en RustFS, escritas por kafka_to_rustfs.py). "
         f"Cada fuente se limita a sus últimas {LAMBDA_ROW_LIMIT:,} filas."
     )
 

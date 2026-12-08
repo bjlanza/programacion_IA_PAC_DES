@@ -56,7 +56,7 @@
        ▼                                         ▼
 ┌──────────────────┐              ┌──────────────────────────────────────┐
 │  HOT PATH        │              │  COLD PATH                            │
-│  InfluxDB :18086 │              │  kafka_to_minio.py (proceso Python)   │
+│  InfluxDB :18086 │              │  kafka_to_rustfs.py (proceso Python)   │
 │  bucket: sensores│              │  Consume sensors_clean vía Kafka      │
 │  (tiempo real)   │              │  Escribe NDJSON particionado Hive:    │
 └──────────────────┘              │  datalake/clean/year=.../month=.../   │
@@ -70,7 +70,7 @@
 ┌─────────────────────────────────────────────────────────────────────┐
 │  SERVICIO  Hito 4                                                    │
 │  ┌───────────────────────────┐  ┌──────────────────────────────────┐│
-│  │ FastAPI :18000             │  │ Streamlit :18501                 ││
+│  │ FastAPI :8000             │  │ Streamlit :8501                 ││
 │  │ /machines/status           │  │ 📡 Tiempo Real (gauges)          ││
 │  │ /machines/{id}             │  │ 📈 Historial (series temporales) ││
 │  │ /machines/{id}/predict ←IA │  │ ⚠️  Alertas (scatter)           ││
@@ -140,9 +140,16 @@ Creado automáticamente por `init_pipeline.sh`. Para verificar:
 
 ```bash
 python3 -c "
-from minio import Minio
-c = Minio('minio:9000', access_key='admin', secret_key='Ilerna_Programaci0n', secure=False)
-print('✅ Bucket datalake existe' if c.bucket_exists('datalake') else '❌ Bucket datalake NO existe')
+import boto3
+from botocore.config import Config
+c = boto3.client('s3', endpoint_url='http://rustfs:9000', aws_access_key_id='admin',
+                 aws_secret_access_key='Ilerna_Programaci0n', region_name='us-east-1',
+                 config=Config(signature_version='s3v4', s3={'addressing_style': 'path'}))
+try:
+    c.head_bucket(Bucket='datalake')
+    print('✅ Bucket datalake existe')
+except Exception:
+    print('❌ Bucket datalake NO existe')
 "
 ```
 
@@ -166,7 +173,7 @@ docker exec $JM flink run -py /opt/flink/jobs/flink_analytics_job.py &
 flink-list
 ```
 
-> **Nota**: El cold path (RustFS) lo gestiona `kafka_to_minio.py` como proceso Python independiente,
+> **Nota**: El cold path (RustFS) lo gestiona `kafka_to_rustfs.py` como proceso Python independiente,
 > no un job Flink. Se arranca automáticamente con `init_pipeline.sh` en el paso 4/4.
 
 ### Paso 5 — Arrancar el pipeline Python
@@ -188,10 +195,10 @@ uvicorn src.api.main:app --host 0.0.0.0 --port 8000 --reload
 streamlit run src/05_ui/app.py --server.port 8501
 ```
 
-> **Cold path (RustFS)**: `kafka_to_minio.py` lo arranca automáticamente `init_pipeline.sh`.
+> **Cold path (RustFS)**: `kafka_to_rustfs.py` lo arranca automáticamente `init_pipeline.sh`.
 > Si necesitas relanzarlo manualmente:
 > ```bash
-> python src/03_storage/kafka_to_minio.py &
+> python src/03_storage/kafka_to_rustfs.py &
 > # alias: rustfs-writer
 > ```
 
@@ -242,7 +249,7 @@ docker exec $(docker ps -qf "label=com.docker.compose.service=redpanda") \
 
 ### Paso 8 — Abrir el dashboard
 
-En la pestaña **Ports** de Codespaces, abre el puerto **18501** (Streamlit).
+En la pestaña **Ports** de Codespaces, abre el puerto **8501** (Streamlit).
 
 Navega por las pestañas en orden:
 1. **📡 Tiempo Real** → ver gauges de las 5 máquinas
@@ -547,7 +554,7 @@ result = conn.execute("""
 Notebook de exploración de datos que cubre el pipeline completo:
 
 ```bash
-# Abrir Jupyter (puerto 18888 en Codespaces)
+# Abrir Jupyter (puerto 8888 en Codespaces)
 jupyter lab --ip=0.0.0.0 --port=8888 --no-browser
 ```
 
@@ -563,7 +570,7 @@ jupyter lab --ip=0.0.0.0 --port=8888 --no-browser
 - Tabla de estadísticas (media, máximo, alertas) por dispositivo
 
 **Sección 3 — RustFS: Cold Path NDJSON**
-- DuckDB con extensión `httpfs` conectado a RustFS (`minio:9000`)
+- DuckDB con extensión `httpfs` conectado a RustFS (`rustfs:9000`)
 - Query sobre `s3://datalake/clean/**/*.json` con `read_json()` y `hive_partitioning=true`
 - Columnas explícitas para manejar esquemas mixtos de archivos históricos
 - Distribución de registros por dispositivo
@@ -673,7 +680,7 @@ docker exec $(docker ps -qf "label=com.docker.compose.service=redpanda") \
 
 ### A2 — Arquitectura Lambda con Python → RustFS NDJSON
 
-**Archivo:** `src/03_storage/kafka_to_minio.py`
+**Archivo:** `src/03_storage/kafka_to_rustfs.py`
 
 #### Concepto
 
@@ -688,9 +695,9 @@ Ambos paths se combinan en la capa de consulta (DuckDB) para obtener una vista u
 
 > **Nota de implementación**: El conector FileSystem de Flink requería JARs S3/Hadoop que
 > presentaban conflictos de dependencias en el entorno. El cold path se implementa como
-> un proceso Python independiente (`kafka_to_minio.py`) que produce resultados equivalentes.
+> un proceso Python independiente (`kafka_to_rustfs.py`) que produce resultados equivalentes.
 
-#### Funcionamiento de `kafka_to_minio.py`
+#### Funcionamiento de `kafka_to_rustfs.py`
 
 ```
 1. Consume sensors_clean (confluent_kafka Consumer)
@@ -749,20 +756,23 @@ unified = conn.execute("""
 ```bash
 # El proceso arranca automáticamente con init_pipeline.sh
 # Para lanzarlo manualmente:
-python src/03_storage/kafka_to_minio.py &
+python src/03_storage/kafka_to_rustfs.py &
 # alias: rustfs-writer
 
 # Ver el log
-tail -f /tmp/minio_writer.log
+tail -f /tmp/rustfs_writer.log
 
 # Verificar archivos en RustFS (aparecen cada 60 segundos)
 python3 -c "
-from minio import Minio
-c = Minio('minio:9000', access_key='admin', secret_key='Ilerna_Programaci0n', secure=False)
-objects = list(c.list_objects('datalake', prefix='clean/', recursive=True))
+import boto3
+from botocore.config import Config
+c = boto3.client('s3', endpoint_url='http://rustfs:9000', aws_access_key_id='admin',
+                 aws_secret_access_key='Ilerna_Programaci0n', region_name='us-east-1',
+                 config=Config(signature_version='s3v4', s3={'addressing_style': 'path'}))
+objects = c.list_objects_v2(Bucket='datalake', Prefix='clean/').get('Contents', [])
 print(f'{len(objects)} archivos NDJSON en RustFS')
 for o in objects[:5]:
-    print(' ', o.object_name, f'({(o.size or 0)/1024:.1f} KB)')
+    print(' ', o['Key'], f"({o['Size']/1024:.1f} KB)")
 "
 ```
 
@@ -901,7 +911,7 @@ time:    1741687260  (inicio de ventana en segundos Unix)
 ```
 Columnas: device_id, temperature_c, unit_original, ts, _ingested_at
 Formato:  NDJSON (una línea JSON por registro, sin dependencias extra)
-Escrito por: kafka_to_minio.py (ventana 60s, particionado Hive por event_time)
+Escrito por: kafka_to_rustfs.py (ventana 60s, particionado Hive por event_time)
 ```
 
 ---
@@ -942,7 +952,7 @@ DuckDB es un motor OLAP embebido (sin servidor), perfecto para análisis interac
 | `flink_analytics_job.py` | `apache-flink` | 1.18.0 | Tumble Window + sink InfluxDB |
 | `flink_analytics_job.py` | `urllib.request` | stdlib | HTTP Line Protocol a InfluxDB (sin deps extras) |
 | `flink_hash_verifier_job.py` | `apache-flink` | 1.18.0 | DataStream KeyedProcessFunction |
-| `kafka_to_minio.py` | `confluent-kafka`, `minio` | latest | Consumidor Kafka → RustFS NDJSON (cold path) |
+| `kafka_to_rustfs.py` | `confluent-kafka`, `boto3` | latest | Consumidor Kafka → RustFS NDJSON (cold path) |
 | `src/api/main.py` | `fastapi`, `uvicorn` | latest | API REST asíncrona |
 | `src/api/main.py` | `influxdb-client` | latest | Consultas Flux a InfluxDB |
 | `src/api/main.py` | `paho-mqtt` | ≥2.0 | Publicación manual vía MQTT |

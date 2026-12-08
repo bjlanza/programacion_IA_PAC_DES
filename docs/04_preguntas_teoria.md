@@ -147,13 +147,13 @@ DuckDB (y herramientas como Spark, Athena) pueden leer solo las particiones nece
 
 ---
 
-**¿Por qué se eligió `kafka_to_minio.py` (Python) en lugar de un job Flink para el cold path?**
+**¿Por qué se eligió `kafka_to_rustfs.py` (Python) en lugar de un job Flink para el cold path?**
 
-El conector FileSystem de Flink + plugin S3/Hadoop requiere JARs de Hadoop que presentaban conflictos de classpath en el entorno (Flink 1.18 + Java 17). El proceso Python alternativo (`kafka_to_minio.py`) consume `sensors_clean` directamente con `confluent_kafka`, acumula mensajes en ventanas de 60s y los escribe en RustFS como NDJSON con particionado Hive. DuckDB los lee con `read_json()` y `hive_partitioning=true`, obteniendo exactamente el mismo resultado funcional.
+El conector FileSystem de Flink + plugin S3/Hadoop requiere JARs de Hadoop que presentaban conflictos de classpath en el entorno (Flink 1.18 + Java 17). El proceso Python alternativo (`kafka_to_rustfs.py`) consume `sensors_clean` directamente con `confluent_kafka`, acumula mensajes en ventanas de 60s y los escribe en RustFS como NDJSON con particionado Hive. DuckDB los lee con `read_json()` y `hive_partitioning=true`, obteniendo exactamente el mismo resultado funcional.
 
 **¿Por qué se eligió NDJSON en lugar de Parquet para el cold path Python?**
 
-NDJSON (un JSON por línea) no requiere dependencias externas para escribir: basta con `json.dumps()` por registro y la librería `minio` para subir el archivo. Parquet requeriría `pyarrow`, que añade complejidad y peso. DuckDB lee NDJSON directamente con `read_json()` con esquema explícito y particionado Hive, con rendimiento suficiente para el volumen de este proyecto.
+NDJSON (un JSON por línea) no requiere dependencias externas para escribir: basta con `json.dumps()` por registro y la librería `boto3` para subir el archivo. Parquet requeriría `pyarrow`, que añade complejidad y peso. DuckDB lee NDJSON directamente con `read_json()` con esquema explícito y particionado Hive, con rendimiento suficiente para el volumen de este proyecto.
 
 ---
 
@@ -245,7 +245,7 @@ Cada mensaje lleva un campo `hash` calculado como `SHA256(hash_anterior + payloa
 1. Recrea los 4 topics Kafka en Redpanda (`sensors_raw`, `sensors_clean`, `sensors_verified`, `sensors_invalid`): borra y crea, así que **purga los mensajes** y reinicia la hash-chain.
 2. Crea el bucket `datalake` en RustFS.
 3. Lanza los 3 jobs Flink (si no están ya corriendo): normalization, hash_verifier, analytics.
-4. Arranca `kafka_to_minio.py` como proceso Python en background (cold path).
+4. Arranca `kafka_to_rustfs.py` como proceso Python en background (cold path).
 5. Prepara las herramientas S3 opcionales (AWS CLI con la función `s3` y el cliente web s3manager en :19002). Si fallan, solo avisan.
 6. Añade aliases de desarrollo a `~/.bashrc` (`sim`, `bridge`, `api`, `ui`, `flink-jobs`, `rustfs-writer`, etc.).
 
@@ -253,7 +253,7 @@ Cada mensaje lleva un campo `hash` calculado como `SHA256(hash_anterior + payloa
 
 **¿Por qué el TaskManager de Flink puede caerse en Codespaces?**
 
-Codespaces de 2 cores / 8GB RAM ejecuta simultáneamente: jobmanager (560MB), taskmanager (400MB), workspace (2GB+), redpanda, influxdb, minio, grafana... Con memoria justa, el sistema puede OOM-killar el TaskManager. Cada job PyFlink lanza procesos Python UDF adicionales. Con 3 jobs (en lugar de 4) la presión de memoria es menor. La solución cuando caen es ejecutar `flink-restart` para relanzar los jobs tras el reinicio automático del TaskManager.
+Codespaces de 2 cores / 8GB RAM ejecuta simultáneamente: jobmanager (560MB), taskmanager (400MB), workspace (2GB+), redpanda, influxdb, rustfs, grafana... Con memoria justa, el sistema puede OOM-killar el TaskManager. Cada job PyFlink lanza procesos Python UDF adicionales. Con 3 jobs (en lugar de 4) la presión de memoria es menor. La solución cuando caen es ejecutar `flink-restart` para relanzar los jobs tras el reinicio automático del TaskManager.
 
 ---
 
@@ -263,12 +263,12 @@ Codespaces de 2 cores / 8GB RAM ejecuta simultáneamente: jobmanager (560MB), ta
 |---|---|---|
 | 11883 | Mosquitto (MQTT) | Publicar/suscribir mensajes de sensores |
 | 13000 | Grafana | Dashboards de monitorización |
-| 18000 | FastAPI | API REST del pipeline |
+| 8000 | FastAPI | API REST del pipeline |
 | 18080 | Redpanda Console | UI del broker Kafka |
 | 18081 | Flink UI | Monitorización de jobs Flink |
 | 18086 | InfluxDB | Base de datos de series temporales |
-| 18501 | Streamlit | Dashboard interactivo |
-| 18888 | JupyterLab | Notebooks de análisis |
+| 8501 | Streamlit | Dashboard interactivo |
+| 8888 | JupyterLab | Notebooks de análisis |
 | 19000 | RustFS S3 API | Acceso programático al datalake |
 | 19001 | RustFS Console | UI web de RustFS (el login puede fallar en Codespaces) |
 | 19002 | S3 Web (s3manager) | Navegar el bucket `datalake`, solo lectura |
@@ -352,7 +352,7 @@ Codespaces de 2 cores / 8GB RAM ejecuta simultáneamente: jobmanager (560MB), ta
 
 ---
 
-**¿Por qué `kafka_to_minio.py` hace commit de offsets solo tras una escritura exitosa en RustFS y no automáticamente? ¿Qué problema evita?**
+**¿Por qué `kafka_to_rustfs.py` hace commit de offsets solo tras una escritura exitosa en RustFS y no automáticamente? ¿Qué problema evita?**
 
 ---
 
@@ -365,11 +365,11 @@ Codespaces de 2 cores / 8GB RAM ejecuta simultáneamente: jobmanager (560MB), ta
 
 ---
 
-**`kafka_to_minio.py` arranca automáticamente con `init_pipeline.sh` usando `nohup ... &`. ¿Qué significa cada una de esas dos partes y qué ocurre si se omite alguna de ellas?**
+**`kafka_to_rustfs.py` arranca automáticamente con `init_pipeline.sh` usando `nohup ... &`. ¿Qué significa cada una de esas dos partes y qué ocurre si se omite alguna de ellas?**
 
 ---
 
-**¿Cómo verificarías desde la línea de comandos que `kafka_to_minio.py` está corriendo, cuántos archivos ha escrito en RustFS y qué decía su última línea de log? Escribe los tres comandos.**
+**¿Cómo verificarías desde la línea de comandos que `kafka_to_rustfs.py` está corriendo, cuántos archivos ha escrito en RustFS y qué decía su última línea de log? Escribe los tres comandos.**
 
 ---
 
@@ -381,11 +381,11 @@ Codespaces de 2 cores / 8GB RAM ejecuta simultáneamente: jobmanager (560MB), ta
 
 ---
 
-**`nohup python kafka_to_minio.py > /tmp/minio_writer.log 2>&1 &` — ¿qué significa `2>&1`? ¿Dónde irían los mensajes de error sin esa redirección?**
+**`nohup python kafka_to_rustfs.py > /tmp/rustfs_writer.log 2>&1 &` — ¿qué significa `2>&1`? ¿Dónde irían los mensajes de error sin esa redirección?**
 
 ---
 
-**¿Qué diferencia hay entre `pgrep -f kafka_to_minio` y `pgrep kafka_to_minio`? ¿Por qué en este caso se necesita `-f`?**
+**¿Qué diferencia hay entre `pgrep -f kafka_to_rustfs` y `pgrep kafka_to_rustfs`? ¿Por qué en este caso se necesita `-f`?**
 
 ---
 
@@ -457,7 +457,7 @@ Codespaces de 2 cores / 8GB RAM ejecuta simultáneamente: jobmanager (560MB), ta
 
 ---
 
-**¿Por qué `minio:9000` funciona como endpoint desde el devcontainer pero `localhost:19000` no? ¿Qué determina qué hostname usar en cada contexto?**
+**¿Por qué `rustfs:9000` funciona como endpoint desde el devcontainer pero `localhost:19000` no? ¿Qué determina qué hostname usar en cada contexto?**
 
 ---
 
@@ -469,7 +469,7 @@ Codespaces de 2 cores / 8GB RAM ejecuta simultáneamente: jobmanager (560MB), ta
 
 ---
 
-**¿Qué es `auto.offset.reset: earliest` en `kafka_to_minio.py`? ¿Qué ocurre la primera vez que arranca con ese grupo y qué ocurre si el proceso se reinicia con el mismo grupo?**
+**¿Qué es `auto.offset.reset: earliest` en `kafka_to_rustfs.py`? ¿Qué ocurre la primera vez que arranca con ese grupo y qué ocurre si el proceso se reinicia con el mismo grupo?**
 
 ---
 
@@ -481,7 +481,7 @@ Codespaces de 2 cores / 8GB RAM ejecuta simultáneamente: jobmanager (560MB), ta
 
 ---
 
-**¿Qué es `enable.auto.commit: False` en `kafka_to_minio.py` y por qué es importante para la consistencia entre Kafka y RustFS?**
+**¿Qué es `enable.auto.commit: False` en `kafka_to_rustfs.py` y por qué es importante para la consistencia entre Kafka y RustFS?**
 
 ---
 
@@ -531,7 +531,7 @@ Codespaces de 2 cores / 8GB RAM ejecuta simultáneamente: jobmanager (560MB), ta
 
 ---
 
-**Si el `kafka_to_minio.py` lleva parado 2 horas y se reinicia con `auto.offset.reset: earliest`, ¿qué datos recuperará? ¿Hay algún riesgo de pérdida?**
+**Si el `kafka_to_rustfs.py` lleva parado 2 horas y se reinicia con `auto.offset.reset: earliest`, ¿qué datos recuperará? ¿Hay algún riesgo de pérdida?**
 
 ---
 

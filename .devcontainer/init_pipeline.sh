@@ -37,25 +37,30 @@ rm -f "${SIM_CHAIN_STATE:-/tmp/sim_chain_state.json}"
 echo ""
 echo ">>> [2/4] Creando bucket RustFS y purgando archivos con schema incorrecto..."
 python3 -c "
-from minio import Minio
-import json, sys
+import boto3, json, sys
+from botocore.config import Config
+from botocore.exceptions import ClientError
 
 try:
-    c = Minio('minio:9000', access_key='admin', secret_key='Ilerna_Programaci0n', secure=False)
+    c = boto3.client('s3', endpoint_url='http://rustfs:9000', aws_access_key_id='admin',
+                     aws_secret_access_key='Ilerna_Programaci0n', region_name='us-east-1',
+                     config=Config(signature_version='s3v4', s3={'addressing_style': 'path'}))
 
-    if not c.bucket_exists('datalake'):
-        c.make_bucket('datalake')
-        print('    \033[32m✅ Bucket datalake creado\033[0m')
-    else:
+    try:
+        c.head_bucket(Bucket='datalake')
         print('    \033[33mℹ️  Bucket datalake ya existe\033[0m')
+    except ClientError:
+        c.create_bucket(Bucket='datalake')
+        print('    \033[32m✅ Bucket datalake creado\033[0m')
 
     # Purgar archivos con schema incorrecto (temperature en lugar de temperature_c).
     # Ocurre cuando el pipeline se ejecutó antes de que la normalización Flink estuviera
     # lista, escribiendo datos de sensors_raw en lugar de sensors_clean.
-    objs = list(c.list_objects('datalake', prefix='clean/', recursive=True))
+    objs = []
+    for page in c.get_paginator('list_objects_v2').paginate(Bucket='datalake', Prefix='clean/'):
+        objs.extend(page.get('Contents', []))
     if objs:
-        sample_obj = objs[0]
-        data = c.get_object('datalake', sample_obj.object_name)
+        data = c.get_object(Bucket='datalake', Key=objs[0]['Key'])['Body']
         first_line = data.read(512).decode('utf-8', errors='ignore').splitlines()[0]
         data.close()
         try:
@@ -65,7 +70,7 @@ try:
 
         if 'temperature' in fields and 'temperature_c' not in fields:
             for o in objs:
-                c.remove_object('datalake', o.object_name)
+                c.delete_object(Bucket='datalake', Key=o['Key'])
             print(f'    \033[33m⚠️  Schema incorrecto detectado (temperature sin _c) — {len(objs)} archivos purgados\033[0m')
             print(f'    \033[32m✅ RustFS listo para recibir datos con schema correcto (temperature_c)\033[0m')
         else:
@@ -78,7 +83,7 @@ except Exception as e:
 " 2>&1 || true
 
 # (El servidor S3 es RustFS: no incluye el cliente `mc`, por lo que ya no se
-#  configura ningún alias. El bucket se crea arriba con la librería Python `minio`.)
+#  configura ningún alias. El bucket se crea arriba con la librería Python `boto3`.)
 
 # ── 3. Jobs Flink ────────────────────────────────────────────
 echo ""
@@ -170,17 +175,17 @@ fi
 # ── 4. RustFS writer (cold path) ──────────────────────────────
 echo ""
 echo ">>> [4/4] Arrancando rustfs-writer (cold path)..."
-if pgrep -f "kafka_to_minio.py" > /dev/null 2>&1; then
+if pgrep -f "kafka_to_rustfs.py" > /dev/null 2>&1; then
   echo -e "    ${GREEN}✅ rustfs-writer ya está corriendo${NC}"
 else
-  nohup python /workspaces/programacion_IA_PAC_DES/src/03_storage/kafka_to_minio.py \
-    > /tmp/minio_writer.log 2>&1 &
-  MINIO_PID=$!
+  nohup python /workspaces/programacion_IA_PAC_DES/src/03_storage/kafka_to_rustfs.py \
+    > /tmp/rustfs_writer.log 2>&1 &
+  WRITER_PID=$!
   sleep 3
-  if kill -0 "${MINIO_PID}" 2>/dev/null; then
-    echo -e "    ${GREEN}✅ rustfs-writer corriendo (PID ${MINIO_PID}) — log: /tmp/minio_writer.log${NC}"
+  if kill -0 "${WRITER_PID}" 2>/dev/null; then
+    echo -e "    ${GREEN}✅ rustfs-writer corriendo (PID ${WRITER_PID}) — log: /tmp/rustfs_writer.log${NC}"
   else
-    echo -e "    ${RED}❌ rustfs-writer se cayó al arrancar — revisa: tail /tmp/minio_writer.log${NC}"
+    echo -e "    ${RED}❌ rustfs-writer se cayó al arrancar — revisa: tail /tmp/rustfs_writer.log${NC}"
   fi
 fi
 
@@ -282,9 +287,9 @@ print(' '.join(j['jid'] for j in d.get('jobs',[]) if j['state'] not in ('CANCELE
 
 alias sim='python src/01_ingestion/sensor_simulator.py --machines 5 --fault-rate 0.1'
 alias bridge='python src/01_ingestion/mqtt_to_redpanda_bridge.py'
-alias rustfs-writer='python src/03_storage/kafka_to_minio.py'
-alias rustfs-status='pgrep -fa kafka_to_minio && tail -20 /tmp/minio_writer.log || echo "rustfs-writer NO está corriendo. Lanza: rustfs-writer &"'
-alias rustfs-log='tail -f /tmp/minio_writer.log'
+alias rustfs-writer='python src/03_storage/kafka_to_rustfs.py'
+alias rustfs-status='pgrep -fa kafka_to_rustfs && tail -20 /tmp/rustfs_writer.log || echo "rustfs-writer NO está corriendo. Lanza: rustfs-writer &"'
+alias rustfs-log='tail -f /tmp/rustfs_writer.log'
 alias s3web='bash /workspaces/programacion_IA_PAC_DES/.devcontainer/s3web.sh'
 alias api='uvicorn src.api.main:app --host 0.0.0.0 --port 8000 --reload'
 alias ui='streamlit run src/05_ui/app.py --server.port 8501'
@@ -306,7 +311,7 @@ alias verify-db='python /workspaces/programacion_IA_PAC_DES/tests/test_databases
 alias aliases='echo "
   sim            → Simulador de sensores (5 máquinas, fault-rate 0.1)
   bridge         → Puente MQTT → Redpanda
-  rustfs-writer  → Cold path: kafka_to_minio.py (lanzar en background: rustfs-writer &)
+  rustfs-writer  → Cold path: kafka_to_rustfs.py (lanzar en background: rustfs-writer &)
   rustfs-status  → Verifica si rustfs-writer está corriendo + últimas líneas de log
   rustfs-log     → Sigue el log de rustfs-writer en tiempo real
   s3             → AWS CLI contra RustFS (ej.: s3 ls s3://datalake/ --recursive)
@@ -347,9 +352,9 @@ echo -e "║  ${YELLOW}🟡${NC} InfluxDB UI       → http://localhost:18086   
 echo -e "║  ${GREEN}🟢${NC} RustFS Console    → http://localhost:19001       ║"
 echo -e "║  ${GREEN}🟢${NC} S3 Web (lectura)  → http://localhost:19002       ║"
 echo -e "║  ${CYAN}🔵${NC} Grafana           → http://localhost:13000       ║"
-echo    "║  ⚪ FastAPI           → http://localhost:18000       ║"
-echo    "║  ⚪ Streamlit         → http://localhost:18501       ║"
-echo    "║  ⚪ Jupyter           → http://localhost:18888       ║"
+echo    "║  ⚪ FastAPI           → http://localhost:8000       ║"
+echo    "║  ⚪ Streamlit         → http://localhost:8501       ║"
+echo    "║  ⚪ Jupyter           → http://localhost:8888       ║"
 echo "╚══════════════════════════════════════════════════════╝"
 echo ""
 echo "    Aliases disponibles: sim | bridge | rustfs-writer | rustfs-status | rustfs-log | s3 | s3web | dps | dc | api | ui | nb | flink-run | flink-list | flink-jobs | flink-restart | mqtt-sub | verify | aliases"

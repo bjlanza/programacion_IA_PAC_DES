@@ -6,7 +6,7 @@ Completa en orden: primero infraestructura, luego pipeline.
 > **Puertos externos** (los que usa el host/Codespaces):
 > MQTT=11883 · Kafka=19092 · Redpanda Console=18080 · Flink UI=18081
 > InfluxDB=18086 · RustFS S3=19000 · RustFS UI=19001 · S3 Web=19002 · Grafana=13000
-> FastAPI=18000 · Streamlit=18501 · Jupyter=18888
+> FastAPI=8000 · Streamlit=8501 · Jupyter=8888
 
 ---
 
@@ -35,7 +35,7 @@ Comprobar que están **Up** (healthy donde aplica):
 - [ ] `jobmanager` — Up, **healthy**
 - [ ] `taskmanager` — Up
 - [ ] `influxdb` — Up, **healthy**
-- [ ] `minio` (RustFS) — Up (sin healthcheck: es normal que no ponga *healthy*)
+- [ ] `rustfs` (RustFS) — Up (sin healthcheck: es normal que no ponga *healthy*)
 - [ ] `s3web` (cliente web S3) — Up (lo lanza `init_pipeline.sh`; opcional)
 - [ ] `grafana` — Up
 
@@ -228,7 +228,7 @@ curl -s -H "Authorization: Token supersecrettoken" \
 
 ### Verificar health
 ```bash
-curl -f http://minio:9000/minio/health/live && echo "OK"
+curl -f http://rustfs:9000/health && echo "OK"
 ```
 
 - [ ] Responde `200 OK` ✅
@@ -236,13 +236,17 @@ curl -f http://minio:9000/minio/health/live && echo "OK"
 ### Crear bucket datalake (si no existe)
 ```bash
 python3 -c "
-from minio import Minio
-c = Minio('minio:9000', access_key='admin', secret_key='Ilerna_Programaci0n', secure=False)
-if not c.bucket_exists('datalake'):
-    c.make_bucket('datalake')
-    print('Bucket datalake creado')
-else:
+import boto3
+from botocore.config import Config
+c = boto3.client('s3', endpoint_url='http://rustfs:9000', aws_access_key_id='admin',
+                 aws_secret_access_key='Ilerna_Programaci0n', region_name='us-east-1',
+                 config=Config(signature_version='s3v4', s3={'addressing_style': 'path'}))
+try:
+    c.head_bucket(Bucket='datalake')
     print('Bucket datalake ya existe')
+except Exception:
+    c.create_bucket(Bucket='datalake')
+    print('Bucket datalake creado')
 "
 ```
 
@@ -292,8 +296,8 @@ docker exec $JM flink run -py /opt/flink/jobs/flink_normalization_job.py &
 # 5. Flink Analítica + Alertas — Hito 3
 docker exec $JM flink run -py /opt/flink/jobs/flink_analytics_job.py &
 
-# (kafka_to_minio.py ya arrancó automáticamente con init_pipeline.sh)
-# Si necesitas relanzarlo: python src/03_storage/kafka_to_minio.py &  (alias: rustfs-writer)
+# (kafka_to_rustfs.py ya arrancó automáticamente con init_pipeline.sh)
+# Si necesitas relanzarlo: python src/03_storage/kafka_to_rustfs.py &  (alias: rustfs-writer)
 
 # 6. FastAPI — Hito 4 (Terminal 3) — alias: api
 uvicorn src.api.main:app --host 0.0.0.0 --port 8000 --reload
@@ -310,14 +314,14 @@ streamlit run src/05_ui/app.py --server.port 8501
   - [ ] `sensor-hash-chain-verifier` (Aportación A1)
   - [ ] `sensor-normalization` (Hito 2)
   - [ ] `sensor-analytics-tumble-1min` (Hito 3)
-- [ ] `kafka_to_minio.py` corriendo: `pgrep -f kafka_to_minio` devuelve un PID
+- [ ] `kafka_to_rustfs.py` corriendo: `pgrep -f kafka_to_rustfs` devuelve un PID
 - [ ] En Redpanda Console (18080) → tópico `sensors_clean` recibe mensajes
 - [ ] En Redpanda Console (18080) → tópico `sensors_invalid` (DLQ) recibe mensajes corruptos
 - [ ] En Redpanda Console (18080) → tópico `sensors_verified` recibe mensajes con hash íntegro
 - [ ] En InfluxDB (18086) → measurement `machine_stats` tiene datos
 - [ ] FastAPI `/health` → `{"status":"ok","influxdb":"ok"}`
 - [ ] FastAPI `/machines/status` → lista de máquinas con temperatura y flag de alerta
-- [ ] Dashboard Streamlit (18501) → gauges de temperatura visibles
+- [ ] Dashboard Streamlit (8501) → gauges de temperatura visibles
 - [ ] Dashboard pestaña "Alertas" → detecta máquinas sobre 80°C
 
 ---
@@ -385,15 +389,18 @@ done
 ### A2 — Lambda Architecture (Cold Path NDJSON)
 
 ```bash
-# Esperar ~60 s para que kafka_to_minio.py emita el primer archivo NDJSON
+# Esperar ~60 s para que kafka_to_rustfs.py emita el primer archivo NDJSON
 # Verificar objetos en RustFS:
 python3 -c "
-from minio import Minio
-c = Minio('minio:9000', access_key='admin', secret_key='Ilerna_Programaci0n', secure=False)
-objs = list(c.list_objects('datalake', prefix='clean/', recursive=True))
+import boto3
+from botocore.config import Config
+c = boto3.client('s3', endpoint_url='http://rustfs:9000', aws_access_key_id='admin',
+                 aws_secret_access_key='Ilerna_Programaci0n', region_name='us-east-1',
+                 config=Config(signature_version='s3v4', s3={'addressing_style': 'path'}))
+objs = c.list_objects_v2(Bucket='datalake', Prefix='clean/').get('Contents', [])
 print(f'Archivos NDJSON en RustFS: {len(objs)}')
 for o in objs[:5]:
-    print(' ', o.object_name, f'({(o.size or 0)/1024:.1f} KB)')
+    print(' ', o['Key'], f"({o['Size']/1024:.1f} KB)")
 "
 ```
 
@@ -454,7 +461,7 @@ Marca solo si **todo lo anterior** está completado:
 **Infraestructura base:**
 - [ ] Los 8 contenedores Docker están Up/healthy
 - [ ] Los 3 jobs Flink están RUNNING (`flink-jobs`)
-- [ ] `kafka_to_minio.py` está corriendo (`pgrep -f kafka_to_minio`)
+- [ ] `kafka_to_rustfs.py` está corriendo (`pgrep -f kafka_to_rustfs`)
 
 **Pipeline central (Hitos 1-4):**
 - [ ] El bridge valida y descarta mensajes corruptos correctamente
@@ -482,7 +489,7 @@ nb
 jupyter lab --ip=0.0.0.0 --port=8888 --no-browser
 ```
 
-- [ ] Jupyter Lab accesible en puerto 18888 ✅
+- [ ] Jupyter Lab accesible en puerto 8888 ✅
 
 ### Ejecutar el notebook `notebooks/01_exploracion_datos.ipynb`
 
@@ -493,7 +500,7 @@ jupyter nbconvert --to notebook --execute notebooks/01_exploracion_datos.ipynb \
 ```
 
 - [ ] Sección 2 — InfluxDB: `df_hot` tiene registros, gráfica de temperatura visible ✅
-- [ ] Sección 3 — RustFS: DuckDB conecta a `minio:9000` y lee NDJSON sin error ✅
+- [ ] Sección 3 — RustFS: DuckDB conecta a `rustfs:9000` y lee NDJSON sin error ✅
 - [ ] Sección 4 — Lambda Query: `df_unified` contiene filas de al menos una fuente ✅
 - [ ] Sección 5 — IsolationForest: `/model/train` responde `trained: true` ✅
 - [ ] Sección 5 — Predicción 70°C: `is_anomaly: false` ✅

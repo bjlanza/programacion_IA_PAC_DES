@@ -32,7 +32,7 @@ Debe mostrar exactamente **3 jobs RUNNING**:
 | `sensor-analytics-tumble-1min` | flink_analytics_job |
 | `sensor-hash-chain-verifier` | flink_hash_verifier_job |
 
-> El cold path (RustFS) lo gestiona **`kafka_to_minio.py`** (proceso Python), no Flink.
+> El cold path (RustFS) lo gestiona **`kafka_to_rustfs.py`** (proceso Python), no Flink.
 
 ### Ver todos los jobs (incluye FAILED/CANCELED)
 ```bash
@@ -156,23 +156,26 @@ curl -s -X POST 'http://influxdb:8086/api/v2/query?org=ilerna' \
 ### Ver archivos en el datalake
 ```bash
 python3 -c "
-from minio import Minio
-c = Minio('minio:9000', access_key='admin', secret_key='Ilerna_Programaci0n', secure=False)
-objs = list(c.list_objects('datalake', recursive=True))
+import boto3
+from botocore.config import Config
+c = boto3.client('s3', endpoint_url='http://rustfs:9000', aws_access_key_id='admin',
+                 aws_secret_access_key='Ilerna_Programaci0n', region_name='us-east-1',
+                 config=Config(signature_version='s3v4', s3={'addressing_style': 'path'}))
+objs = c.list_objects_v2(Bucket='datalake').get('Contents', [])
 print(f'Total: {len(objs)} objetos')
 for o in objs[:10]:
-    print(f'  {o.object_name}  ({(o.size or 0)/1024:.1f} KB)')
+    print(f"  {o['Key']}  ({o['Size']/1024:.1f} KB)")
 "
 ```
 
 ### RustFS writer (cold path)
 
-El cold path usa `kafka_to_minio.py` — arranca automáticamente con `init_pipeline.sh`.
+El cold path usa `kafka_to_rustfs.py` — arranca automáticamente con `init_pipeline.sh`.
 Si no está corriendo:
 
 ```bash
-pgrep -f kafka_to_minio || rustfs-writer &
-cat /tmp/minio_writer.log   # ver log
+pgrep -f kafka_to_rustfs || rustfs-writer &
+cat /tmp/rustfs_writer.log   # ver log
 ```
 
 Escribe un archivo JSON cada 60 segundos en:

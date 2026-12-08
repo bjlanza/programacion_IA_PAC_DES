@@ -18,7 +18,7 @@ Pestañas (views/):
 
 Arquitectura Lambda:
   Hot path  → Flink → InfluxDB                    (segundos de latencia, últimas horas)
-  Cold path → kafka_to_minio.py → RustFS (NDJSON)  (minutos de latencia, histórico)
+  Cold path → kafka_to_rustfs.py → RustFS (NDJSON)  (minutos de latencia, histórico)
   Query layer → DuckDB UNION ALL                  (visión unificada en tiempo real)
 
 Uso:

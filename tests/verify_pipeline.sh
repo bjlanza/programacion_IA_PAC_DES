@@ -174,11 +174,16 @@ fi
 # ── 5. RustFS — cold path ──────────────────────────────────────
 section "RustFS — cold path (JSON)"
 FILE_COUNT=$(python3 -c "
-from minio import Minio
+import boto3
+from botocore.config import Config
 try:
-    c = Minio('minio:9000', access_key='admin', secret_key='Ilerna_Programaci0n', secure=False)
-    objs = list(c.list_objects('datalake', recursive=True))
-    files = [o for o in objs if o.object_name.endswith('.json') or o.object_name.endswith('.parquet')]
+    c = boto3.client('s3', endpoint_url='http://rustfs:9000', aws_access_key_id='admin',
+                     aws_secret_access_key='Ilerna_Programaci0n', region_name='us-east-1',
+                     config=Config(signature_version='s3v4', s3={'addressing_style': 'path'}))
+    objs = []
+    for page in c.get_paginator('list_objects_v2').paginate(Bucket='datalake'):
+        objs.extend(page.get('Contents', []))
+    files = [o for o in objs if o['Key'].endswith('.json') or o['Key'].endswith('.parquet')]
     print(len(files))
 except Exception as e:
     print(f'ERROR:{e}')
@@ -189,7 +194,7 @@ if echo "$FILE_COUNT" | grep -q "ERROR"; then
 elif [[ "${FILE_COUNT:-0}" -gt 0 ]]; then
     ok "Archivos en RustFS" "$FILE_COUNT archivo(s)"
 else
-    warn "RustFS datalake" "0 archivos (kafka_to_minio.py escribe cada 60s — ¿está corriendo? pgrep -f kafka_to_minio)"
+    warn "RustFS datalake" "0 archivos (kafka_to_rustfs.py escribe cada 60s — ¿está corriendo? pgrep -f kafka_to_rustfs)"
 fi
 
 # ── 6. FastAPI ────────────────────────────────────────────────

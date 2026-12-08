@@ -16,10 +16,10 @@ from settings import (
     INFLUX_TOKEN,
     INFLUX_ORG,
     INFLUX_BUCKET,
-    MINIO_ENDPOINT,
-    MINIO_ACCESS,
-    MINIO_SECRET,
-    MINIO_BUCKET,
+    S3_ENDPOINT,
+    S3_ACCESS_KEY,
+    S3_SECRET_KEY,
+    S3_BUCKET,
     ALERT_THRESHOLD,
     FASTAPI_URL,
     FLINK_URL,
@@ -127,9 +127,9 @@ def _init_duckdb_s3(conn: duckdb.DuckDBPyConnection):
     """Configura DuckDB con credenciales RustFS (S3-compatible)."""
     conn.execute("INSTALL httpfs; LOAD httpfs;")
     conn.execute(f"""
-        SET s3_endpoint          = '{MINIO_ENDPOINT}';
-        SET s3_access_key_id     = '{MINIO_ACCESS}';
-        SET s3_secret_access_key = '{MINIO_SECRET}';
+        SET s3_endpoint          = '{S3_ENDPOINT}';
+        SET s3_access_key_id     = '{S3_ACCESS_KEY}';
+        SET s3_secret_access_key = '{S3_SECRET_KEY}';
         SET s3_use_ssl           = false;
         SET s3_url_style         = 'path';
     """)
@@ -137,10 +137,10 @@ def _init_duckdb_s3(conn: duckdb.DuckDBPyConnection):
 
 @st.cache_data(ttl=120, show_spinner="Cargando datos históricos desde RustFS...")
 def query_cold_path() -> pd.DataFrame:
-    """Lee NDJSON desde RustFS cold path (kafka_to_minio.py).
+    """Lee NDJSON desde RustFS cold path (kafka_to_rustfs.py).
 
     Los ficheros están en: datalake/clean/year=YYYY/month=MM/day=DD/hour=HH/*.json
-    Escritos por kafka_to_minio.py con schema de sensors_clean:
+    Escritos por kafka_to_rustfs.py con schema de sensors_clean:
       device_id, temperature_c, unit_original, ts, ...
     """
     conn = duckdb.connect()
@@ -155,7 +155,7 @@ def query_cold_path() -> pd.DataFrame:
                    CAST(day   AS VARCHAR) AS day,
                    CAST(hour  AS VARCHAR) AS hour
             FROM read_json(
-                's3://{MINIO_BUCKET}/clean/**/*.json',
+                's3://{S3_BUCKET}/clean/**/*.json',
                 hive_partitioning = true,
                 columns = {{
                     device_id:     'VARCHAR',
@@ -170,7 +170,7 @@ def query_cold_path() -> pd.DataFrame:
         """).df()
         if not df.empty:
             df["ts"] = pd.to_datetime(df["ts"], utc=True, errors="coerce")
-            df["source"] = "minio-json"
+            df["source"] = "rustfs-json"
         return df
     except Exception:
         return pd.DataFrame()
@@ -192,7 +192,7 @@ def query_lambda_federated(hot_df: pd.DataFrame, cold_df: pd.DataFrame) -> pd.Da
     Combina:
       · hot_df  → medias de 1 min recientes de InfluxDB (hot path, baja latencia)
       · cold_df → lecturas individuales NDJSON de RustFS (cold path, escritas por
-                  kafka_to_minio.py)
+                  kafka_to_rustfs.py)
 
     Ambos `ts` se normalizan a TIMESTAMPTZ (UTC) antes del UNION ALL, de modo que
     el orden es cronológico real y no alfabético. El límite se aplica a cada

@@ -38,10 +38,10 @@
     "INFLUX_TOKEN": "supersecrettoken",
     "INFLUX_ORG": "ilerna",
     "INFLUX_BUCKET": "sensores",
-    "MINIO_ENDPOINT": "minio:9000",
-    "MINIO_ACCESS": "admin",
-    "MINIO_SECRET": "Ilerna_Programaci0n",
-    "MINIO_BUCKET": "datalake",
+    "S3_ENDPOINT": "rustfs:9000",
+    "S3_ACCESS_KEY": "admin",
+    "S3_SECRET_KEY": "Ilerna_Programaci0n",
+    "S3_BUCKET": "datalake",
     "FASTAPI_URL": "http://localhost:8000",
     "FLINK_URL": "http://jobmanager:8081",
     "ALERT_THRESHOLD": "80.0"
@@ -61,26 +61,26 @@
     19000,
     19001,
     19002,
-    18000,
-    18501,
     13000,
-    18888
+    8000,
+    8501,
+    8888
   ],
   "portsAttributes": {
-    "18501": {
-      "label": "Streamlit (UI App)",
+    "8501": {
+      "label": "Web Streamlit (dashboard)",
       "onAutoForward": "notify"
     },
-    "18000": {
-      "label": "FastAPI (Backend API)",
+    "8000": {
+      "label": "API FastAPI",
       "onAutoForward": "notify"
     },
     "13000": {
       "label": "Grafana (Dashboards)",
       "onAutoForward": "notify"
     },
-    "18888": {
-      "label": "Jupyter Notebook",
+    "8888": {
+      "label": "Jupyter",
       "onAutoForward": "notify"
     },
     "18081": {

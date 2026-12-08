@@ -8,8 +8,8 @@ from settings import (
     INFLUX_URL,
     INFLUX_ORG,
     INFLUX_BUCKET,
-    MINIO_ENDPOINT,
-    MINIO_BUCKET,
+    S3_ENDPOINT,
+    S3_BUCKET,
     ALERT_THRESHOLD,
     REFRESH_SEC,
     FASTAPI_URL,
@@ -61,7 +61,7 @@ def render() -> None:
                                               [flink_analytics]
                                                     |
                                 ┌───────────────────┤
-                           [InfluxDB]           [kafka_to_minio.py]
+                           [InfluxDB]           [kafka_to_rustfs.py]
                         (hot path, <1min)       [RustFS NDJSON]
                                 |               (cold path, 60s)
                            [FastAPI]
@@ -108,8 +108,8 @@ def render() -> None:
             ("INFLUX_URL",    INFLUX_URL),
             ("INFLUX_ORG",    INFLUX_ORG),
             ("INFLUX_BUCKET", INFLUX_BUCKET),
-            ("MINIO_ENDPOINT", MINIO_ENDPOINT),
-            ("MINIO_BUCKET",  MINIO_BUCKET),
+            ("S3_ENDPOINT", S3_ENDPOINT),
+            ("S3_BUCKET",  S3_BUCKET),
             ("FASTAPI_URL",   FASTAPI_URL),
             ("FLINK_URL",     FLINK_URL),
             ("KAFKA_BROKER",  KAFKA_BROKER),
@@ -141,7 +141,7 @@ python src/01_ingestion/mqtt_to_redpanda_bridge.py
 flink-restart
 
 # 4. Cold path: Kafka → RustFS (ya lo arranca init_pipeline.sh)
-python src/03_storage/kafka_to_minio.py
+python src/03_storage/kafka_to_rustfs.py
 # alias: rustfs-writer   ·  estado: rustfs-status  ·  log: rustfs-log
 
 # Ver el contenido del bucket sin consola web
@@ -168,12 +168,12 @@ streamlit run src/05_ui/app.py --server.port 8501
     services_info = [
         ("Mosquitto",       "11883",       "Broker MQTT",                    "anónimo"),
         ("Grafana",         "13000",       "Dashboards",                     "acceso anónimo"),
-        ("FastAPI",         "18000",       "API REST + modelo IA",           "—"),
+        ("FastAPI",         "8000",       "API REST + modelo IA",           "—"),
         ("Redpanda Console","18080",       "UI de topics y mensajes",        "—"),
         ("Flink UI",        "18081",       "Jobs y métricas Flink",          "—"),
         ("InfluxDB",        "18086",       "Series temporales (hot path)",   "admin / Ilerna_Programaci0n"),
-        ("Streamlit",       "18501",       "Este dashboard",                 "—"),
-        ("JupyterLab",      "18888",       "Notebooks de análisis",          "—"),
+        ("Streamlit",       "8501",       "Este dashboard",                 "—"),
+        ("JupyterLab",      "8888",       "Notebooks de análisis",          "—"),
         ("RustFS S3 API",    "19000",       "API S3 compatible",              "admin / Ilerna_Programaci0n"),
         ("RustFS Console",   "19001",       "Consola web RustFS (login puede fallar en Codespaces)", "admin / Ilerna_Programaci0n"),
         ("S3 Web",           "19002",       "Navegar el bucket (s3manager, solo lectura)", "—"),

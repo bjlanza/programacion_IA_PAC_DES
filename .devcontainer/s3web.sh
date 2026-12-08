@@ -6,7 +6,7 @@
 # peticiones desde el servidor, dentro de la red Docker, así que no le afecta el proxy.
 #
 # NO está en docker-compose.yml a propósito: si su imagen dejara de descargarse, el
-# Codespace no arrancaría (pasó con MinIO). Así, un fallo aquí solo da un aviso.
+# Codespace no arrancaría (pasó con la antigua imagen de MinIO). Así, un fallo aquí solo da un aviso.
 #
 # Uso:  bash .devcontainer/s3web.sh [start|stop|status]     (por defecto: start)
 # Web:  puerto 19002 (pestaña Ports de Codespaces) — solo lectura (ALLOW_DELETE=false)
@@ -33,7 +33,7 @@ start() {
   # localhost:${PORT} DENTRO del devcontainer, igual que Streamlit o FastAPI, y Codespaces
   # lo reenvía como cualquier proceso propio. No se publica ningún puerto en el host
   # (publicar -p 19002 chocaba: "bind: address already in use" en el host del Codespace).
-  # Desde 'workspace' también resuelve el hostname 'minio' (misma red Docker del compose).
+  # Desde 'workspace' también resuelve el hostname 'rustfs' (misma red Docker del compose).
   local ws
   ws="$(docker ps -qf "label=com.docker.compose.service=workspace" 2>/dev/null | head -1)"
   if [[ -z "${ws}" ]]; then warn "Contenedor 'workspace' no encontrado: s3web no arrancado"; return 0; fi
@@ -41,9 +41,9 @@ start() {
   local err
   if err="$(docker run -d --name "${NAME}" --network "container:${ws}" \
        -e PORT="${PORT}" \
-       -e ENDPOINT="minio:9000" \
-       -e ACCESS_KEY_ID="${MINIO_ACCESS:-admin}" \
-       -e SECRET_ACCESS_KEY="${MINIO_SECRET:-Ilerna_Programaci0n}" \
+       -e ENDPOINT="rustfs:9000" \
+       -e ACCESS_KEY_ID="${S3_ACCESS_KEY:-admin}" \
+       -e SECRET_ACCESS_KEY="${S3_SECRET_KEY:-Ilerna_Programaci0n}" \
        -e REGION="us-east-1" \
        -e USE_SSL="false" \
        -e BUCKET_LOOKUP="Path" \

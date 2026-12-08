@@ -25,10 +25,6 @@ services:
     command: sleep infinity
     networks:
       - ilerna_ia_big_data
-    ports:
-      - "18000:8000" # FastAPI
-      - "18501:8501" # Streamlit
-      - "18888:8888" # JupyterLab
     logging:
       driver: "json-file"
       options:
@@ -212,16 +208,15 @@ services:
         max-file: "3"
 
   # 5. Almacenamiento Histórico: servidor S3 (RustFS)
-  # MinIO dejó de publicar imágenes oficiales (repo archivado en abril de 2026),
-  # así que se usa RustFS, compatible con la API S3. Se mantiene el nombre de
-  # servicio/hostname "minio" porque es el endpoint S3 que usan scripts, tests y
-  # notebooks (MINIO_ENDPOINT=minio:9000).
+  # RustFS es compatible con la API S3 (antes se usaba MinIO, que dejó de publicar
+  # imágenes oficiales). El endpoint S3 que usan scripts, tests y notebooks es
+  # S3_ENDPOINT=rustfs:9000.
   # Sin healthcheck: la doc oficial no garantiza curl dentro de la imagen;
   # start.sh y test_connectivity.sh tratan "sin healthcheck" como OK.
-  # Comprobación manual: curl http://minio:9000/health
-  minio:
+  # Comprobación manual: curl http://rustfs:9000/health
+  rustfs:
     image: rustfs/rustfs:1.0.6
-    hostname: minio
+    hostname: rustfs
     restart: unless-stopped
     ports:
       - "19000:9000" # S3 API

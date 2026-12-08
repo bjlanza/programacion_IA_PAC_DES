@@ -46,7 +46,7 @@ download_if_missing "Kafka connector" \
   "https://repo1.maven.org/maven2/org/apache/flink/flink-sql-connector-kafka/${KAFKA_VERSION}/${KAFKA_JAR}" \
   "${TARGET_LIB}/${KAFKA_JAR}"
 
-# ── 2. S3 FileSystem Plugin (para flink_to_minio_job.py) ─────
+# ── 2. S3 FileSystem Plugin (para flink_to_rustfs_job.py) ─────
 echo ""
 echo ">>> [2/3] S3 Hadoop Plugin (para escribir JSON en RustFS)"
 
@@ -83,7 +83,7 @@ else
   cat >> "${FLINK_CONF}" << 'EOF'
 
 # RustFS S3 config (ILERNA)
-s3.endpoint: http://minio:9000
+s3.endpoint: http://rustfs:9000
 s3.path.style.access: true
 s3.access-key: admin
 s3.secret-key: Ilerna_Programaci0n
@@ -123,7 +123,7 @@ echo "║  Jobs disponibles:                                   ║"
 echo "║    flink run -py /opt/flink/jobs/flink_normalization_job.py   ║"
 echo "║    flink run -py /opt/flink/jobs/flink_analytics_job.py       ║"
 echo "║    flink run -py /opt/flink/jobs/flink_hash_verifier_job.py   ║"
-echo "║    flink run -py /opt/flink/jobs/flink_to_minio_job.py        ║"
+echo "║    flink run -py /opt/flink/jobs/flink_to_rustfs_job.py        ║"
 echo "╚══════════════════════════════════════════════════════╝"
 echo ""
 echo "  NOTA: Reinicia el JobManager para cargar el plugin S3:"

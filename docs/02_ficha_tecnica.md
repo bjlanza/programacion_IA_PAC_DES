@@ -14,16 +14,16 @@
 | Proceso       | `flink_hash_verifier_job` | PyFlink DataStream API | N/A      | N/A            | **A1**: Verifica SHA256 hash-chain por dispositivo. sensors_raw → sensors_verified / sensors_invalid. |
 | Proceso       | `flink_normalization_job` | PyFlink Table API  | N/A            | N/A            | **Hito 2**: Normaliza temperatura a °C (UDF to_celsius). sensors_raw → sensors_clean / sensors_invalid. |
 | Proceso       | `flink_analytics_job`     | PyFlink Table API  | N/A            | N/A            | **Hito 3**: Tumble Window 1 min. AVG/MAX + alertas > 80°C → InfluxDB. |
-| Proceso       | `kafka_to_minio`    | Python + confluent-kafka| N/A            | N/A            | **A2**: Cold path Lambda. sensors_clean → RustFS NDJSON particionado por año/mes/día/hora. Arranca como proceso Python (no Flink). |
+| Proceso       | `kafka_to_rustfs`    | Python + confluent-kafka| N/A            | N/A            | **A2**: Cold path Lambda. sensors_clean → RustFS NDJSON particionado por año/mes/día/hora. Arranca como proceso Python (no Flink). |
 | Storage       | `influxdb`          | InfluxDB 2.x            | **18086**      | 8086           | Series temporales. Measurement `machine_stats` (Hot Path).    |
-| Storage       | `minio`             | RustFS 1.0.6 (S3)       | **19000**      | 9000           | API S3. Bucket `datalake/clean/` con archivos NDJSON (Cold Path). El servicio conserva el nombre `minio`. |
-| Storage       | `minio`             | Consola web RustFS      | **19001**      | 9001           | Consola del mismo contenedor. En Codespaces el login puede fallar (SignatureDoesNotMatch tras el proxy). |
+| Storage       | `rustfs`            | RustFS 1.0.6 (S3)       | **19000**      | 9000           | API S3. Bucket `datalake/clean/` con archivos NDJSON (Cold Path). |
+| Storage       | `rustfs`            | Consola web RustFS      | **19001**      | 9001           | Consola del mismo contenedor. En Codespaces el login puede fallar (SignatureDoesNotMatch tras el proxy). |
 | Storage       | `s3web`             | s3manager v0.13.0       | **19002**      | 19002          | Cliente web S3 de solo lectura. Lo lanza `init_pipeline.sh` con `docker run` compartiendo la red del devcontainer (`--network container:workspace`): no publica puertos en el host. |
-| Servicio      | `fastapi`           | Python + Uvicorn        | **18000**      | 8000           | API REST: estado de máquinas, alertas, historial, predict (IsolationForest), model/train. |
-| Analítica     | `streamlit`         | Python Framework        | **18501**      | 8501           | Dashboard: tiempo real, historial, alertas, Lambda Query, IA Anomalías, Pipeline Health, Hash Chain, Modelos Avanzados, Ayuda. |
+| Servicio      | `fastapi`           | Python + Uvicorn        | **8000**      | 8000           | API REST: estado de máquinas, alertas, historial, predict (IsolationForest), model/train. |
+| Analítica     | `streamlit`         | Python Framework        | **8501**      | 8501           | Dashboard: tiempo real, historial, alertas, Lambda Query, IA Anomalías, Pipeline Health, Hash Chain, Modelos Avanzados, Ayuda. |
 | Analítica     | `duckdb`            | OLAP In-process         | N/A            | N/A            | Motor SQL embebido. Lee NDJSON desde RustFS vía extensión `httpfs` con `hive_partitioning=true`. |
 | Visualización | `grafana`           | Grafana 12.x            | **13000**      | 3000           | Dashboards provisioned: Telemetría IoT (InfluxDB/Flux) + Redpanda / Kafka (Infinity: Admin API y API de Redpanda Console). |
-| IDE           | `jupyterlab`        | Jupyter                 | **18888**      | 8888           | Notebooks para exploración de datos y prototipado de IA.      |
+| IDE           | `jupyterlab`        | Jupyter                 | **8888**      | 8888           | Notebooks para exploración de datos y prototipado de IA.      |
 
 ---
 
@@ -33,7 +33,7 @@
 |--------------------|-----------------------------|-----------------------------------------------|-----------------------------------------------------|
 | `sensors/telemetry`| `sensor_simulator`          | `mqtt_bridge`                                 | Telemetría MQTT cruda (C/F/K, fallos posibles). Incluye `hash` y `prev_hash` SHA256. |
 | `sensors_raw`      | `mqtt_bridge`               | `flink_hash_verifier_job`, `flink_normalization_job` | JSON validado + metadatos de ingesta. Con campos hash-chain. |
-| `sensors_clean`    | `flink_normalization_job`   | `flink_analytics_job`, `kafka_to_minio`       | Temperatura normalizada a °C, sin corruptos. Hot+Cold path. |
+| `sensors_clean`    | `flink_normalization_job`   | `flink_analytics_job`, `kafka_to_rustfs`       | Temperatura normalizada a °C, sin corruptos. Hot+Cold path. |
 | `sensors_invalid`  | `flink_normalization_job`, `flink_hash_verifier_job` | *(monitorización / alertas de calidad)* | **DLQ**: mensajes rechazados con campo `reason`. |
 | `sensors_verified` | `flink_hash_verifier_job`   | *(consumidores downstream que requieren integridad)* | **A1**: Mensajes con hash-chain SHA256 verificado. |
 
@@ -59,7 +59,7 @@
 | Cliente MQTT     | paho-mqtt                     | ≥ 2.0       | `CallbackAPIVersion.VERSION2` en bridge y simulador   |
 | Cliente Kafka    | confluent-kafka               | latest      | Productor/consumidor Python con idempotencia          |
 | Cliente InfluxDB | influxdb-client               | latest      | Consultas Flux desde FastAPI y Streamlit              |
-| Cliente S3        | minio (SDK, sirve con RustFS) | latest      | Operaciones S3 desde `kafka_to_minio.py`              |
+| Cliente S3        | boto3 (SDK de AWS, sirve con RustFS) | latest      | Operaciones S3 desde `kafka_to_rustfs.py`              |
 | Data Analysis    | pandas                        | latest      | Manipulación de DataFrames en Streamlit y notebooks   |
 | ML               | scikit-learn (IsolationForest)| latest      | **A3**: Detección de anomalías no supervisada en FastAPI. `contamination=0.1`, pickle persistence. |
 | Infraestructura  | Docker + Docker Compose       | —           | Orquestación de todos los servicios                   |
@@ -146,7 +146,7 @@ En `flink_analytics_job.py`, todos los eventos entre `T` y `T+60s` se agregan y 
 - `taskmanager`: worker con 2 task slots. Ejecuta los operadores de los jobs.
 - El `Dockerfile.jobmanager` personalizado pre-instala Python 3, el JAR `flink-sql-connector-kafka`, y extrae `pyflink.zip` en el classpath para que las UDFs Python sean accesibles desde el TaskManager.
 
-**Nota de limitación**: El conector FileSystem de Flink para S3 requería JARs de Hadoop (`hadoop-aws`, `aws-java-sdk`) que producían conflictos de classpath con Flink 1.18 + Java 17. El cold path se reemplazó por un proceso Python independiente (`kafka_to_minio.py`), obteniendo el mismo resultado funcional sin dependencias de Hadoop.
+**Nota de limitación**: El conector FileSystem de Flink para S3 requería JARs de Hadoop (`hadoop-aws`, `aws-java-sdk`) que producían conflictos de classpath con Flink 1.18 + Java 17. El cold path se reemplazó por un proceso Python independiente (`kafka_to_rustfs.py`), obteniendo el mismo resultado funcional sin dependencias de Hadoop.
 
 ---
 
@@ -167,11 +167,11 @@ Organización: bucket `sensores`, org `ilerna`, token `supersecrettoken`. Retenc
 
 Servidor de object storage compatible con la API S3 de Amazon. Almacena los archivos del cold path (NDJSON particionados). Ventajas en este contexto:
 
-- **API S3 estándar**: cualquier librería que soporte S3 (boto3, minio-py, DuckDB httpfs) se conecta sin cambios.
+- **API S3 estándar**: cualquier librería que soporte S3 (boto3, DuckDB httpfs, AWS CLI) se conecta sin cambios.
 - **Despliegue ligero**: binario único en Docker, sin dependencias externas.
 - **Particionado Hive**: los archivos se organizan en rutas como `clean/year=2026/month=03/day=11/hour=14/1741693200.json`. Este esquema permite a DuckDB (y herramientas como Spark o Athena) hacer *partition pruning* — leer solo los directorios que coincidan con el filtro de la query, evitando escanear todo el dataset.
 
-El bucket `datalake` se crea automáticamente por `init_pipeline.sh`. Los archivos NDJSON aparecen cada 60 segundos a medida que `kafka_to_minio.py` cierra su ventana de acumulación.
+El bucket `datalake` se crea automáticamente por `init_pipeline.sh`. Los archivos NDJSON aparecen cada 60 segundos a medida que `kafka_to_rustfs.py` cierra su ventana de acumulación.
 
 ---
 
@@ -179,7 +179,7 @@ El bucket `datalake` se crea automáticamente por `init_pipeline.sh`. Los archiv
 
 Motor SQL analítico embebido (in-process). No requiere servidor: se instancia como librería Python en el mismo proceso de Streamlit o en los notebooks. Rol clave en la Arquitectura Lambda:
 
-- **Extensión `httpfs`**: permite acceder a archivos en S3/RustFS directamente via HTTP sin descargarlos a disco. Configurado con el endpoint interno `minio:9000`.
+- **Extensión `httpfs`**: permite acceder a archivos en S3/RustFS directamente via HTTP sin descargarlos a disco. Configurado con el endpoint interno `rustfs:9000`.
 - **`read_json()`**: lectura directa de NDJSON con esquema explícito (`columns = {device_id: 'VARCHAR', ...}`) para evitar inferencia errónea cuando los archivos históricos tienen estructuras ligeramente distintas.
 - **`hive_partitioning=true`**: DuckDB detecta automáticamente las columnas de partición (`year`, `month`, `day`, `hour`) a partir de los nombres de directorio y las expone como columnas filtrables.
 - **Query federada**: `conn.register("hot", df_influx)` registra un DataFrame pandas como tabla virtual. El `UNION ALL` combina datos de InfluxDB y RustFS en memoria sin copiar datos a ningún sistema externo.
@@ -276,7 +276,7 @@ Entorno de notebooks interactivos. Permite mezclar código Python, visualizacion
 Cliente oficial de Confluent para la API de Kafka, implementado en C (librdkafka) con bindings Python. Es el cliente de referencia por rendimiento y por soportar todas las funcionalidades de la API Kafka:
 
 - **Productor** (`mqtt_to_redpanda_bridge.py`): `enable.idempotence=True` garantiza entrega exactly-once desde el bridge. La clave Kafka es `device_id`, lo que concentra los mensajes de cada máquina en la misma partición y preserva el orden de llegada por dispositivo.
-- **Consumidor** (`kafka_to_minio.py`): `group.id` único, `auto.offset.reset=earliest` para no perder mensajes históricos, commit manual de offsets solo tras escritura exitosa en RustFS (semántica at-least-once con idempotencia en RustFS).
+- **Consumidor** (`kafka_to_rustfs.py`): `group.id` único, `auto.offset.reset=earliest` para no perder mensajes históricos, commit manual de offsets solo tras escritura exitosa en RustFS (semántica at-least-once con idempotencia en RustFS).
 
 ---
 
@@ -288,9 +288,9 @@ SDK oficial de InfluxDB 2.x para Python. En `src/api/main.py` y `src/05_ui/datas
 
 ---
 
-### minio (Python client)
+### boto3 (cliente S3 para Python)
 
-Cliente S3 para Python publicado por MinIO. Habla la API S3 estándar, por lo que funciona igual contra RustFS (el servidor actual). En `kafka_to_minio.py` se usa para subir archivos NDJSON con `put_object()`. En los notebooks se usa para listar objetos con `list_objects()` y verificar la existencia del bucket. La librería maneja internamente la autenticación por firma HMAC-SHA256 (compatible con AWS Signature V4).
+SDK de AWS para Python. Habla la API S3 estándar, por lo que funciona igual contra RustFS (el servidor actual) usando `endpoint_url` y rutas path-style. En `kafka_to_rustfs.py` se usa para subir archivos NDJSON con `put_object()`. En los notebooks se usa para listar objetos con `list_objects_v2()` y verificar la existencia del bucket con `head_bucket()`. La librería maneja internamente la autenticación por firma HMAC-SHA256 (AWS Signature V4).
 
 ---
 
@@ -327,9 +327,9 @@ Librería de Machine Learning para Python, referencia en algoritmos clásicos (s
 
 Docker encapsula cada servicio en un contenedor con sus dependencias, garantizando reproducibilidad independientemente del sistema operativo del host. Docker Compose orquesta los múltiples contenedores del stack, definiendo redes, volúmenes, healthchecks y orden de arranque.
 
-Red interna `ilerna_ia_big_data`: todos los servicios se comunican por nombre de hostname (`mosquitto`, `redpanda`, `influxdb`, `minio`, `jobmanager`, `workspace`). Los puertos externos en rango `10000+` evitan conflictos con servicios del host en Codespaces.
+Red interna `ilerna_ia_big_data`: todos los servicios se comunican por nombre de hostname (`mosquitto`, `redpanda`, `influxdb`, `rustfs`, `jobmanager`, `workspace`). Los puertos externos en rango `10000+` evitan conflictos con servicios del host en Codespaces.
 
-Volúmenes nombrados para persistencia: `redpanda-data`, `influxdb-data`, `minio-data`, `grafana-data`. Los datos sobreviven a reinicios de contenedores pero se pierden con `docker volume prune`.
+Volúmenes nombrados para persistencia: `redpanda-data`, `influxdb-data`, `rustfs-data`, `grafana-data`. Los datos sobreviven a reinicios de contenedores pero se pierden con `docker volume prune`.
 
 Healthchecks: cada servicio crítico tiene un `healthcheck` configurado. Docker Compose usa `depends_on: condition: service_healthy` para arrancar servicios en el orden correcto (por ejemplo, Flink espera a que Redpanda esté healthy antes de lanzar jobs).
 
@@ -345,7 +345,7 @@ GitHub Codespaces proporciona una máquina virtual en la nube (2 cores / 8 GB RA
 
 La especificación DevContainers es un estándar abierto (también soportado por VS Code local con Docker Desktop), lo que hace el entorno reproducible en cualquier máquina, no solo en Codespaces.
 
-**Limitación de recursos**: con 2 cores y 8 GB RAM compartidos entre todos los servicios (jobmanager 560 MB, taskmanager 400 MB, redpanda 300 MB, influxdb 400 MB, workspace 2 GB+, grafana, minio...), la memoria es el recurso crítico. Los 3 jobs PyFlink lanzan procesos Python UDF adicionales al ejecutarse. Si el sistema queda sin memoria, el OOM killer puede terminar el TaskManager. La solución es ejecutar `flink-restart` (alias definido por `init_pipeline.sh`) para relanzar los jobs tras el reinicio automático del TaskManager.
+**Limitación de recursos**: con 2 cores y 8 GB RAM compartidos entre todos los servicios (jobmanager 560 MB, taskmanager 400 MB, redpanda 300 MB, influxdb 400 MB, workspace 2 GB+, grafana, rustfs...), la memoria es el recurso crítico. Los 3 jobs PyFlink lanzan procesos Python UDF adicionales al ejecutarse. Si el sistema queda sin memoria, el OOM killer puede terminar el TaskManager. La solución es ejecutar `flink-restart` (alias definido por `init_pipeline.sh`) para relanzar los jobs tras el reinicio automático del TaskManager.
 
 ---
 
@@ -367,7 +367,7 @@ Si cualquier mensaje intermedio se modifica, su hash recalculado difiere del que
 ## Notas de configuración para Codespaces
 
 **Red interna Docker**: Los servicios se comunican entre sí por nombre de servicio:
-- `mosquitto:1883`, `redpanda:29092`, `influxdb:8086`, `minio:9000`, `jobmanager:8081`
+- `mosquitto:1883`, `redpanda:29092`, `influxdb:8086`, `rustfs:9000`, `jobmanager:8081`
 
 **Acceso externo desde el host/Codespaces**: Puertos mapeados al rango `10000+` para evitar conflictos:
 - Los scripts Python ejecutados en el `workspace` deben usar `localhost:<PUERTO_EXTERNO>`
@@ -379,7 +379,7 @@ Si cualquier mensaje intermedio se modifica, su hash recalculado difiere del que
 
 **Flink y Python**: El contenedor `flink:1.18.1-java17` necesita Python 3 y el JAR Kafka SQL Connector para ejecutar jobs PyFlink. `Dockerfile.jobmanager` pre-instala ambos, además de extraer `pyflink.zip` para que los UDFs Python puedan ejecutarse desde el TaskManager.
 
-**Cold path (Python)**: `kafka_to_minio.py` se ejecuta como proceso Python independiente (no Flink). Arranca automáticamente con `init_pipeline.sh`. Escribe un archivo NDJSON cada 60 segundos en `s3://datalake/clean/year=.../month=.../day=.../hour=.../`.
+**Cold path (Python)**: `kafka_to_rustfs.py` se ejecuta como proceso Python independiente (no Flink). Arranca automáticamente con `init_pipeline.sh`. Escribe un archivo NDJSON cada 60 segundos en `s3://datalake/clean/year=.../month=.../day=.../hour=.../`.
 
 **Grafana dashboards**: Provisioned automáticamente desde `config/grafana/provisioning/`. Las queries Flux usan rangos literales (`-3h`) en lugar de variables de Grafana (`v.timeRangeStart`) que no se inyectan en dashboards provisioned.
 
@@ -390,5 +390,5 @@ Si cualquier mensaje intermedio se modifica, su hash recalculado difiere del que
 | ID | Nombre                     | Archivos clave                                               | Descripción técnica                                                                                  |
 |----|----------------------------|--------------------------------------------------------------|------------------------------------------------------------------------------------------------------|
 | A1 | Hash-Chain SHA256          | `sensor_simulator.py`, `flink_hash_verifier_job.py`, `src/processing/hash_chain.py` | El simulador encadena mensajes con SHA256 (prev_hash→hash). Flink verifica la cadena con `ValueState` keyed por device_id. Mensajes íntegros → `sensors_verified`, tampered → `sensors_invalid`. |
-| A2 | Lambda Architecture JSON   | `src/03_storage/kafka_to_minio.py`, `src/05_ui/views/lambda_query.py` | Cold path: proceso Python consume `sensors_clean` y escribe NDJSON con particionado Hive en RustFS. DuckDB en Streamlit consulta ambos paths con `UNION ALL`. Ventana de escritura: 60 segundos. |
+| A2 | Lambda Architecture JSON   | `src/03_storage/kafka_to_rustfs.py`, `src/05_ui/views/lambda_query.py` | Cold path: proceso Python consume `sensors_clean` y escribe NDJSON con particionado Hive en RustFS. DuckDB en Streamlit consulta ambos paths con `UNION ALL`. Ventana de escritura: 60 segundos. |
 | A3 | IsolationForest ML         | `src/api/main.py` (FastAPI), `src/05_ui/views/ai_anomalies.py` | Singleton `AnomalyDetector` con `IsolationForest(contamination=0.1)`. Entrena con histórico de InfluxDB. Devuelve `is_anomaly`, `failure_prob ∈ [0,1]`, `interpretation`. Pickle persistence en `/tmp/`. |

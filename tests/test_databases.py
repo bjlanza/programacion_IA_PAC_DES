@@ -17,7 +17,6 @@ import urllib.request
 import urllib.error
 import base64
 import subprocess
-import time
 
 # ── Configuración ─────────────────────────────────────────────
 INFLUX_URL    = "http://influxdb:8086"
@@ -25,10 +24,10 @@ INFLUX_TOKEN  = "supersecrettoken"
 INFLUX_ORG    = "ilerna"
 INFLUX_BUCKET = "sensores"
 
-MINIO_ENDPOINT = "minio:9000"
-MINIO_ACCESS   = "admin"
-MINIO_SECRET   = "Ilerna_Programaci0n"
-MINIO_BUCKET   = "datalake"
+S3_ENDPOINT = "rustfs:9000"
+S3_ACCESS_KEY   = "admin"
+S3_SECRET_KEY   = "Ilerna_Programaci0n"
+S3_BUCKET   = "datalake"
 
 GRAFANA_URL    = "http://grafana:3000"
 GRAFANA_USER   = "admin"
@@ -93,7 +92,7 @@ def influx_query(flux: str) -> list[dict]:
             else:
                 rows.append(dict(zip(header, parts)))
         return rows
-    except Exception as e:
+    except Exception:
         return []
 
 
@@ -211,28 +210,41 @@ def test_influxdb():
 
 
 # ── 3. RustFS ──────────────────────────────────────────────────
-def test_minio():
+def test_rustfs():
     section("RustFS — Cold Path (datalake)")
     try:
-        from minio import Minio
-        client = Minio(MINIO_ENDPOINT, access_key=MINIO_ACCESS, secret_key=MINIO_SECRET, secure=False)
+        import boto3
+        from botocore.config import Config
+        from botocore.exceptions import ClientError
+        client = boto3.client(
+            "s3",
+            endpoint_url=f"http://{S3_ENDPOINT}",
+            aws_access_key_id=S3_ACCESS_KEY,
+            aws_secret_access_key=S3_SECRET_KEY,
+            region_name="us-east-1",
+            config=Config(signature_version="s3v4", s3={"addressing_style": "path"}),
+        )
 
-        if not client.bucket_exists(MINIO_BUCKET):
+        try:
+            client.head_bucket(Bucket=S3_BUCKET)
+        except ClientError:
             fail("Bucket datalake", "no existe — ¿init_pipeline.sh ejecutado?")
             return
         ok("Bucket datalake", "existe")
 
-        objs = list(client.list_objects(MINIO_BUCKET, recursive=True))
-        json_files = [o for o in objs if o.object_name.endswith(".json")]
-        success_files = [o for o in objs if o.object_name.endswith("_SUCCESS")]
+        objs = []
+        for page in client.get_paginator("list_objects_v2").paginate(Bucket=S3_BUCKET):
+            objs.extend(page.get("Contents", []))
+        json_files = [o for o in objs if o["Key"].endswith(".json")]
+        success_files = [o for o in objs if o["Key"].endswith("_SUCCESS")]
 
         if json_files:
-            total_bytes = sum(o.size or 0 for o in json_files)
+            total_bytes = sum(o["Size"] for o in json_files)
             ok("Archivos JSON", f"{len(json_files)} archivo(s) — {total_bytes/1024:.1f} KB total")
             # Mostrar particiones únicas
             partitions = set()
             for o in json_files:
-                parts = [p for p in o.object_name.split("/") if "=" in p]
+                parts = [p for p in o["Key"].split("/") if "=" in p]
                 if parts:
                     partitions.add("/".join(parts[:2]))  # year=X/month=Y
             for p in sorted(partitions)[:5]:
@@ -240,12 +252,12 @@ def test_minio():
             if success_files:
                 ok("Particiones comprometidas", f"{len(success_files)} _SUCCESS file(s)")
         else:
-            warn("Archivos JSON", "0 archivos — flink_to_minio tarda ~10 min en emitir la primera partición")
+            warn("Archivos JSON", "0 archivos — flink_to_rustfs tarda ~10 min en emitir la primera partición")
             if objs:
                 print(f"    (hay {len(objs)} objeto(s) en el bucket, ninguno .json aún)")
 
     except ImportError:
-        fail("RustFS", "minio no instalado — pip install minio")
+        fail("RustFS", "boto3 no instalado — pip install boto3")
     except Exception as e:
         fail("RustFS", str(e))
 
@@ -373,7 +385,7 @@ if __name__ == "__main__":
 
     test_redpanda()
     test_influxdb()
-    test_minio()
+    test_rustfs()
     test_grafana()
 
     total = PASS + FAIL + WARN

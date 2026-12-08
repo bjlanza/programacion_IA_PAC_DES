@@ -8,7 +8,7 @@ Uso:
   python tests/test_flow.py
 
 Dependencias (todas ya en config/requirements.txt):
-  paho-mqtt, confluent-kafka, influxdb-client, minio
+  paho-mqtt, confluent-kafka, influxdb-client, boto3
 """
 
 import os
@@ -30,10 +30,10 @@ INFLUX_TOKEN    = os.getenv("INFLUX_TOKEN",   "supersecrettoken")
 INFLUX_ORG      = os.getenv("INFLUX_ORG",     "ilerna")
 INFLUX_BUCKET   = os.getenv("INFLUX_BUCKET",  "sensores")
 
-MINIO_ENDPOINT  = os.getenv("MINIO_ENDPOINT", "minio:9000")
-MINIO_ACCESS    = os.getenv("MINIO_ACCESS",   "admin")
-MINIO_SECRET    = os.getenv("MINIO_SECRET",   "Ilerna_Programaci0n")
-MINIO_BUCKET    = "test-flow"
+S3_ENDPOINT  = os.getenv("S3_ENDPOINT", "rustfs:9000")
+S3_ACCESS_KEY    = os.getenv("S3_ACCESS_KEY",   "admin")
+S3_SECRET_KEY    = os.getenv("S3_SECRET_KEY",   "Ilerna_Programaci0n")
+S3_BUCKET    = "test-flow"
 
 GRAFANA_URL     = "http://grafana:3000"
 GRAFANA_USER    = os.getenv("GRAFANA_USER", "admin")
@@ -202,40 +202,49 @@ def test_influxdb() -> None:
         fail("InfluxDB", str(e))
 
 
-def test_minio() -> None:
+def test_rustfs() -> None:
     section("RustFS (S3)")
     try:
-        from minio import Minio
-        from minio.error import S3Error
-        import io
+        import boto3
+        from botocore.config import Config
+        from botocore.exceptions import ClientError
 
-        client = Minio(MINIO_ENDPOINT, access_key=MINIO_ACCESS, secret_key=MINIO_SECRET, secure=False)
+        client = boto3.client(
+            "s3",
+            endpoint_url=f"http://{S3_ENDPOINT}",
+            aws_access_key_id=S3_ACCESS_KEY,
+            aws_secret_access_key=S3_SECRET_KEY,
+            region_name="us-east-1",
+            config=Config(signature_version="s3v4", s3={"addressing_style": "path"}),
+        )
 
         # Crear bucket si no existe
-        if not client.bucket_exists(MINIO_BUCKET):
-            client.make_bucket(MINIO_BUCKET)
-            ok("RustFS bucket creado", MINIO_BUCKET)
-        else:
-            ok("RustFS bucket ya existe", MINIO_BUCKET)
+        try:
+            client.head_bucket(Bucket=S3_BUCKET)
+            ok("RustFS bucket ya existe", S3_BUCKET)
+        except ClientError:
+            client.create_bucket(Bucket=S3_BUCKET)
+            ok("RustFS bucket creado", S3_BUCKET)
 
         # Subir objeto
         obj_name = f"test-{uuid.uuid4().hex[:8]}.json"
         data = json.dumps({"test": "flow", "ts": time.time()}).encode()
-        client.put_object(MINIO_BUCKET, obj_name, io.BytesIO(data), length=len(data))
+        client.put_object(Bucket=S3_BUCKET, Key=obj_name, Body=data)
         ok("RustFS put object", obj_name)
 
         # Verificar que existe
-        objects = [o.object_name for o in client.list_objects(MINIO_BUCKET)]
+        resp = client.list_objects_v2(Bucket=S3_BUCKET)
+        objects = [o["Key"] for o in resp.get("Contents", [])]
         if obj_name in objects:
-            ok("RustFS list objects", f"{len(objects)} objeto(s) en {MINIO_BUCKET}")
+            ok("RustFS list objects", f"{len(objects)} objeto(s) en {S3_BUCKET}")
         else:
             fail("RustFS list objects", f"{obj_name} no encontrado")
 
         # Limpiar
-        client.remove_object(MINIO_BUCKET, obj_name)
+        client.delete_object(Bucket=S3_BUCKET, Key=obj_name)
 
     except ImportError:
-        fail("RustFS", "minio no instalado — pip install minio")
+        fail("RustFS", "boto3 no instalado — pip install boto3")
     except Exception as e:
         fail("RustFS", str(e))
 
@@ -278,7 +287,7 @@ if __name__ == "__main__":
     test_mqtt()
     test_redpanda()
     test_influxdb()
-    test_minio()
+    test_rustfs()
     test_grafana()
 
     total = PASS + FAIL

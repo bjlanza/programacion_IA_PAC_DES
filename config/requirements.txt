@@ -26,7 +26,6 @@ confluent-kafka
 
 # --- Almacenamiento ---
 influxdb-client
-minio
 boto3
 
 # --- Utilidades ---

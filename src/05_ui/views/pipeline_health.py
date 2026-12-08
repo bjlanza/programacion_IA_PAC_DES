@@ -6,7 +6,7 @@ import streamlit as st
 
 from settings import (
     INFLUX_URL,
-    MINIO_ENDPOINT,
+    S3_ENDPOINT,
     FASTAPI_URL,
     FLINK_URL,
 )
@@ -29,7 +29,7 @@ def render() -> None:
         "InfluxDB":  (INFLUX_URL + "/health",           "GET"),
         "Flink":     (FLINK_URL + "/overview",          "GET"),
     }
-    minio_url = f"http://{MINIO_ENDPOINT}/health"
+    rustfs_url = f"http://{S3_ENDPOINT}/health"
 
     svc_cols = st.columns(4)
     for idx, (name, (url, _)) in enumerate(services.items()):
@@ -45,7 +45,7 @@ def render() -> None:
 
     with svc_cols[3]:
         try:
-            r = requests.get(minio_url, timeout=3)
+            r = requests.get(rustfs_url, timeout=3)
             st.success("🟢 **RustFS**\n\nOK") if r.ok else st.error(f"🔴 **RustFS**\n\nHTTP {r.status_code}")
         except Exception:
             st.error("🔴 **RustFS**\n\nSin respuesta")

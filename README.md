@@ -45,7 +45,7 @@ Sistema de telemetría IoT con procesamiento en tiempo real para monitorización
                        │     tags: device_id
                        │     fields: avg_temp_c, max_temp_c, count, alert
                        │         │
-                       │         ├──▶ [FastAPI]    :18000        ← Hito 4
+                       │         ├──▶ [FastAPI]    :8000        ← Hito 4
                        │         │     GET  /machines/status
                        │         │     GET  /machines/{id}
                        │         │     GET  /alerts
@@ -53,12 +53,12 @@ Sistema de telemetría IoT con procesamiento en tiempo real para monitorización
                        │         │     GET  /machines/{id}/predict
                        │         │     GET  /stats
                        │         │
-                       │         └──▶ [Streamlit]  :18501        ← Hito 4
+                       │         └──▶ [Streamlit]  :8501        ← Hito 4
                        │               Tiempo Real · Historial
                        │               Alertas · Lambda Query
                        │               IA Anomalías (IsolationForest)
                        │
-                       └──▶ [kafka_to_minio.py]   ← Cold path (Python, no Flink)
+                       └──▶ [kafka_to_rustfs.py]   ← Cold path (Python, no Flink)
                               · Consume sensors_clean (confluent_kafka)
                               · Ventana 60s → NDJSON particionado Hive
                               · s3://datalake/clean/year=.../month=.../day=.../hour=.../
@@ -75,24 +75,23 @@ Sistema de telemetría IoT con procesamiento en tiempo real para monitorización
 |------------------|----------------|--------------------------------|-----------------------------|
 | Mosquitto        | 11883          | Broker MQTT                    | anónimo                     |
 | Grafana          | 13000          | Dashboards                     | sin login (acceso anónimo)  |
-| FastAPI          | 18000          | API REST sensores + modelo IA  | —                           |
+| FastAPI          | 8000          | API REST sensores + modelo IA  | —                           |
 | Redpanda Console | 18080          | UI de tópicos y mensajes       | —                           |
 | Flink JobManager | 18081          | Cluster Flink (REST + UI)      | —                           |
 | InfluxDB         | 18086          | Base de datos de series temp.  | admin / Ilerna_Programaci0n |
-| Streamlit        | 18501          | Dashboard interactivo          | —                           |
-| JupyterLab       | 18888          | Notebooks de análisis          | —                           |
-| RustFS (S3)      | 19000 / 19001  | S3 API / Consola web (host `minio`) | admin / Ilerna_Programaci0n |
+| Streamlit        | 8501          | Dashboard interactivo          | —                           |
+| JupyterLab       | 8888          | Notebooks de análisis          | —                           |
+| RustFS (S3)      | 19000 / 19001  | S3 API / Consola web (host `rustfs`) | admin / Ilerna_Programaci0n |
 | S3 Web (s3manager) | 19002        | Navegador del bucket, solo lectura (lo lanza `init_pipeline.sh`) | — |
 | Redpanda         | 19092          | Kafka-compatible broker        | —                           |
 
-> **Nota sobre el almacenamiento S3.** MinIO dejó de publicar imágenes oficiales (repositorio
-> archivado en abril de 2026), así que el cold path usa **RustFS** (`rustfs/rustfs:1.0.6`), compatible
-> con la API S3. Para no tocar el código, **se conservan estos nombres**: el servicio/hostname Docker
-> `minio` (`MINIO_ENDPOINT=minio:9000`), las variables `MINIO_*`, el cliente Python `minio` (habla S3,
-> sirve con cualquier servidor compatible), el script `kafka_to_minio.py`, su log `/tmp/minio_writer.log`
-> y su consumer group de Kafka `py-minio-writer`. Los alias de desarrollo sí se llaman `rustfs-*`
-> (`rustfs-writer`, `rustfs-status`, `rustfs-log`).
-> Comprobar que responde: `python -c "import urllib.request;print(urllib.request.urlopen('http://minio:9000/health').status)"`.
+> **Nota sobre el almacenamiento S3.** Antes se usaba MinIO, que dejó de publicar imágenes oficiales
+> (repositorio archivado en abril de 2026). Ahora el cold path usa **RustFS** (`rustfs/rustfs:1.0.6`),
+> compatible con la API S3. Nombres actuales: servicio/hostname Docker `rustfs` (`S3_ENDPOINT=rustfs:9000`),
+> variables `S3_ENDPOINT`, `S3_ACCESS_KEY`, `S3_SECRET_KEY` y `S3_BUCKET`, cliente Python **boto3**
+> (cualquier librería S3 sirve), script `kafka_to_rustfs.py`, log `/tmp/rustfs_writer.log` y consumer
+> group de Kafka `py-rustfs-writer`. Alias de desarrollo: `rustfs-writer`, `rustfs-status`, `rustfs-log`.
+> Comprobar que responde: `python -c "import urllib.request;print(urllib.request.urlopen('http://rustfs:9000/health').status)"`.
 > La imagen no incluye el cliente `mc`.
 >
 > **Consola web (:19001).** Exige login (`admin` / `Ilerna_Programaci0n`; no existe modo anónimo). En
@@ -132,7 +131,7 @@ Sistema de telemetría IoT con procesamiento en tiempo real para monitorización
 │   │   ├── transformations.py          # UDF to_celsius (F/K → °C)
 │   │   └── validators.py               # Validación de schema de mensajes
 │   ├── 03_storage/
-│   │   └── kafka_to_minio.py           # Cold path: sensors_clean → RustFS NDJSON (60s ventana)
+│   │   └── kafka_to_rustfs.py           # Cold path: sensors_clean → RustFS NDJSON (60s ventana)
 │   ├── api/
 │   │   ├── main.py                     # Hito 4: FastAPI REST (/machines, /alerts, /stats)
 │   │   └── anomaly_model.py            # IsolationForest: train + predict
@@ -298,12 +297,12 @@ Desde la pestaña **Ports** de Codespaces:
 
 | Interfaz          | Puerto | Descripción                    |
 |-------------------|--------|--------------------------------|
-| Streamlit         | 18501  | Dashboard principal            |
-| FastAPI docs      | 18000  | API interactiva (`/docs`)      |
+| Streamlit         | 8501  | Dashboard principal            |
+| FastAPI docs      | 8000  | API interactiva (`/docs`)      |
 | Grafana           | 13000  | Dashboards (sin login)         |
 | Flink UI          | 18081  | Jobs y métricas Flink          |
 | Redpanda Console  | 18080  | Topics Kafka y mensajes        |
-| JupyterLab        | 18888  | Notebooks de análisis          |
+| JupyterLab        | 8888  | Notebooks de análisis          |
 | InfluxDB          | 18086  | Series temporales (hot path)   |
 | Consola S3 (RustFS) | 19001 | Consola RustFS (el login puede fallar en Codespaces) |
 | S3 Web (s3manager)  | 19002 | Navegar el bucket `datalake` (solo lectura) |
@@ -369,12 +368,12 @@ flink-restart
 
 Abre el log de creación del Codespace y busca el **primer** `Error pull` (los `Interrupted` y
 `No such image` de las demás imágenes son consecuencia: Compose cancela el resto cuando uno falla).
-Fue lo que pasó con `minio/minio:latest` (imagen retirada) y por eso se cambió a RustFS con versión fija.
+Fue lo que pasó con la antigua imagen `minio/minio:latest` (retirada) y por eso se cambió a RustFS con versión fija.
 Tras corregir el `docker-compose.yml`: `git pull` y *Codespaces: Rebuild Container*.
 
 ### La consola de RustFS (:19001) no deja iniciar sesión
 
-Si el log de `minio` muestra `SignatureDoesNotMatch` con la contraseña correcta, el problema es la firma
+Si el log de `rustfs` muestra `SignatureDoesNotMatch` con la contraseña correcta, el problema es la firma
 de la petición tras el proxy de puertos de Codespaces, no la contraseña. No es bloqueante; usa:
 
 - el cliente web **s3manager** en el puerto **19002** (`s3web status` / `s3web start`), o
@@ -384,10 +383,10 @@ de la petición tras el proxy de puertos de Codespaces, no la contraseña. No es
 
 ```bash
 # Verificar si está corriendo y arrancarlo si no
-pgrep -f kafka_to_minio && echo "rustfs-writer OK" || { echo "Arrancando..."; rustfs-writer & }
+pgrep -f kafka_to_rustfs && echo "rustfs-writer OK" || { echo "Arrancando..."; rustfs-writer & }
 
 # Seguir el log
-tail -f /tmp/minio_writer.log
+tail -f /tmp/rustfs_writer.log
 ```
 
 Los archivos JSON aparecen en `datalake/clean/year=.../month=.../day=.../hour=.../` cada 60 segundos.
@@ -396,12 +395,15 @@ Los archivos JSON aparecen en `datalake/clean/year=.../month=.../day=.../hour=..
 
 ```bash
 python3 -c "
-from minio import Minio
-c = Minio('minio:9000', access_key='admin', secret_key='Ilerna_Programaci0n', secure=False)
-objs = list(c.list_objects('datalake', recursive=True))
+import boto3
+from botocore.config import Config
+c = boto3.client('s3', endpoint_url='http://rustfs:9000', aws_access_key_id='admin',
+                 aws_secret_access_key='Ilerna_Programaci0n', region_name='us-east-1',
+                 config=Config(signature_version='s3v4', s3={'addressing_style': 'path'}))
+objs = c.list_objects_v2(Bucket='datalake').get('Contents', [])
 print(f'{len(objs)} objetos en datalake')
 for o in objs[-3:]:
-    print(f'  {o.object_name}  ({o.size} bytes)')
+    print(f"  {o['Key']}  ({o['Size']} bytes)")
 "
 
 python3 -c "
@@ -409,7 +411,7 @@ import duckdb
 conn = duckdb.connect()
 conn.execute('LOAD httpfs;')
 conn.execute(\"\"\"
-    SET s3_endpoint='minio:9000'; SET s3_access_key_id='admin';
+    SET s3_endpoint='rustfs:9000'; SET s3_access_key_id='admin';
     SET s3_secret_access_key='Ilerna_Programaci0n'; SET s3_use_ssl=false; SET s3_url_style='path';
 \"\"\")
 df = conn.execute(\"SELECT * FROM read_json('s3://datalake/clean/**/*.json', auto_detect=true) LIMIT 2\").df()
@@ -418,15 +420,18 @@ print(df[['device_id','temperature_c','ts']])
 "
 ```
 
-El schema correcto de `sensors_clean` tiene `temperature_c`. Si los archivos existentes muestran `temperature` (schema antiguo), borrarlos y dejar que `kafka_to_minio` regenere:
+El schema correcto de `sensors_clean` tiene `temperature_c`. Si los archivos existentes muestran `temperature` (schema antiguo), borrarlos y dejar que `kafka_to_rustfs` regenere:
 
 ```bash
 python3 -c "
-from minio import Minio
-c = Minio('minio:9000', access_key='admin', secret_key='Ilerna_Programaci0n', secure=False)
-objs = list(c.list_objects('datalake', recursive=True))
+import boto3
+from botocore.config import Config
+c = boto3.client('s3', endpoint_url='http://rustfs:9000', aws_access_key_id='admin',
+                 aws_secret_access_key='Ilerna_Programaci0n', region_name='us-east-1',
+                 config=Config(signature_version='s3v4', s3={'addressing_style': 'path'}))
+objs = c.list_objects_v2(Bucket='datalake').get('Contents', [])
 for o in objs:
-    c.remove_object('datalake', o.object_name)
+    c.delete_object(Bucket='datalake', Key=o['Key'])
 print(f'{len(objs)} archivos eliminados — espera 60s para los nuevos')
 "
 ```
@@ -434,7 +439,7 @@ print(f'{len(objs)} archivos eliminados — espera 60s para los nuevos')
 **Verificar que no hay dos instancias compitiendo:**
 
 ```bash
-pgrep -fa kafka_to_minio
+pgrep -fa kafka_to_rustfs
 # Si hay dos PIDs, matar el duplicado: kill <PID_duplicado>
 ```
 
@@ -510,7 +515,7 @@ c.close()
 |---------------------|---------------------------|------------------------------------------|-----------------------------------------------------|
 | `sensors/telemetry` | sensor_simulator          | mqtt_to_redpanda_bridge                  | MQTT raw (C/F/K, fallos posibles)                   |
 | `sensors_raw`       | mqtt_to_redpanda_bridge   | flink_normalization, flink_hash_verifier | `{device_id, temperature, unit, ts, hash, prev_hash}` |
-| `sensors_clean`     | flink_normalization_job   | flink_analytics_job, kafka_to_minio      | `{device_id, temperature_c, unit_original, ts}`     |
+| `sensors_clean`     | flink_normalization_job   | flink_analytics_job, kafka_to_rustfs      | `{device_id, temperature_c, unit_original, ts}`     |
 | `sensors_verified`  | flink_hash_verifier_job   | —                                        | Mensajes con hash-chain íntegra                     |
 | `sensors_invalid`   | flink_hash_verifier_job   | —                                        | DLQ: mensajes con hash roto o JSON inválido         |
 
@@ -526,7 +531,7 @@ c.close()
 
 | Script                  | Entrada       | Salida                      | Descripción                                 |
 |-------------------------|---------------|-----------------------------|---------------------------------------------|
-| kafka_to_minio.py       | sensors_clean | RustFS datalake/clean/       | NDJSON particionado Hive, ventana 60s       |
+| kafka_to_rustfs.py       | sensors_clean | RustFS datalake/clean/       | NDJSON particionado Hive, ventana 60s       |
 
 ## Variables de entorno principales
 
@@ -540,6 +545,6 @@ Sobrescribir con variables de entorno si se ejecutan fuera del devcontainer.
 | `KAFKA_BROKER`    | `redpanda:29092`            | Bootstrap servers Kafka          |
 | `INFLUX_URL`      | `http://influxdb:8086`      | URL InfluxDB                     |
 | `INFLUX_TOKEN`    | `supersecrettoken`          | Token de autenticación InfluxDB  |
-| `MINIO_ENDPOINT`  | `minio:9000`                | Endpoint RustFS S3                |
+| `S3_ENDPOINT`  | `rustfs:9000`                | Endpoint RustFS S3                |
 | `ALERT_THRESHOLD` | `80.0`                      | Temperatura de alerta (°C)       |
-| `MINIO_BUCKET`    | `datalake`                  | Bucket RustFS para histórico      |
+| `S3_BUCKET`    | `datalake`                  | Bucket RustFS para histórico      |

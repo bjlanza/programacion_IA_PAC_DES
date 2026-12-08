@@ -3,7 +3,7 @@
 #
 # - Instala el binario oficial en ~/.local (sin sudo y SIN tocar los paquetes Python del
 #   proyecto: no se usa `pip install awscli`, que fija versiones de otras dependencias).
-# - Crea el perfil "rustfs" (endpoint http://minio:9000, rutas path-style) sin sobrescribir
+# - Crea el perfil "rustfs" (endpoint http://rustfs:9000, rutas path-style) sin sobrescribir
 #   perfiles que ya existan.
 # - Añade la función de shell `s3` a ~/.bashrc:  s3 ls s3://datalake/ --recursive
 #
@@ -15,8 +15,8 @@ ok()   { echo -e "    ${GREEN}✅ $*${NC}"; }
 warn() { echo -e "    ${YELLOW}⚠️  $*${NC}"; }
 
 AWS_LOCAL_BIN="${HOME}/.local/bin/aws"
-ACCESS="${MINIO_ACCESS:-admin}"
-SECRET="${MINIO_SECRET:-Ilerna_Programaci0n}"
+ACCESS="${S3_ACCESS_KEY:-admin}"
+SECRET="${S3_SECRET_KEY:-Ilerna_Programaci0n}"
 
 # ── 1. Binario ───────────────────────────────────────────────
 install_cli() {
@@ -59,7 +59,7 @@ configure_profile() {
 
 [profile rustfs]
 region = us-east-1
-endpoint_url = http://minio:9000
+endpoint_url = http://rustfs:9000
 s3 =
     addressing_style = path
 EOF
