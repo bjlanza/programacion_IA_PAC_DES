@@ -1,0 +1,10 @@
+# Política de notificación raíz: todas las alertas van al webhook de FastAPI.
+apiVersion: 1
+
+policies:
+  - orgId: 1
+    receiver: FastAPI webhook
+    group_by: ["alertname", "device_id"]
+    group_wait: 10s
+    group_interval: 1m
+    repeat_interval: 30m

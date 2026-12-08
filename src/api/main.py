@@ -28,19 +28,24 @@ Variables de entorno:
   INFLUX_URL (http://influxdb:8086), INFLUX_TOKEN, INFLUX_ORG (ilerna),
   INFLUX_BUCKET (sensores), MQTT_HOST (mosquitto), MQTT_PORT (1883),
   MQTT_TOPIC (sensors/telemetry), ALERT_THRESHOLD (80.0),
+  ALERT_WEBHOOK_TOKEN (opcional; si existe, POST /alerts/grafana exige
+  ``Authorization: Bearer <token>``),
   ANOMALY_MODEL_PATH (<repo>/.state/isolation_forest.pkl, ver anomaly_model.py).
 """
 
+import hmac
 import json
 import logging
 import os
+import threading
 import time
+from collections import deque
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from typing import Optional
 
 import paho.mqtt.client as mqtt
-from fastapi import FastAPI, HTTPException, Path, Query, Request, Response
+from fastapi import FastAPI, Header, HTTPException, Path, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from influxdb_client import InfluxDBClient
 from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_latest
@@ -117,6 +122,10 @@ HTTP_LATENCY = Histogram(
 )
 MQTT_PUBLISHED = Counter(
     "api_mqtt_published_total", "Lecturas publicadas en MQTT desde POST /machines/publish",
+)
+GRAFANA_ALERTS = Counter(
+    "api_grafana_alerts_received_total", "Alertas recibidas de Grafana en POST /alerts/grafana",
+    ["status"],
 )
 
 
@@ -388,6 +397,103 @@ def get_alerts(
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+
+# ── Alertas de Grafana (webhook) ──────────────────────────────
+MAX_ALERTAS_RECIBIDAS = 200
+_alertas_recibidas: deque = deque(maxlen=MAX_ALERTAS_RECIBIDAS)
+_alertas_lock = threading.Lock()
+
+
+class GrafanaAlert(BaseModel):
+    """Una alerta dentro del payload del webhook de Grafana."""
+
+    model_config = {"extra": "allow"}
+
+    status: str = Field(..., description="'firing' o 'resolved'")
+    labels: dict = Field(default_factory=dict)
+    annotations: dict = Field(default_factory=dict)
+    startsAt: Optional[str] = None
+    endsAt: Optional[str] = None
+    values: Optional[dict] = None
+    valueString: Optional[str] = None
+    fingerprint: Optional[str] = None
+
+
+class GrafanaWebhook(BaseModel):
+    """Payload del webhook de Grafana (formato Alertmanager)."""
+
+    model_config = {"extra": "allow"}
+
+    status: Optional[str] = None
+    alerts: list[GrafanaAlert]
+
+
+@app.post("/alerts/grafana", tags=["Alertas"])
+def receive_grafana_alerts(
+    body: GrafanaWebhook,
+    authorization: Optional[str] = Header(None),
+):
+    """Recibe el webhook de Grafana y guarda las alertas en memoria (últimas 200).
+
+    Si la variable de entorno ``ALERT_WEBHOOK_TOKEN`` está definida, exige la
+    cabecera ``Authorization: Bearer <token>``.
+
+    Args:
+        body: Payload del webhook de Grafana.
+        authorization: Cabecera Authorization de la petición.
+
+    Returns:
+        ``{"received": n}`` con el número de alertas almacenadas.
+
+    Raises:
+        HTTPException: 401 si el token es obligatorio y falta o no coincide.
+    """
+    token = os.getenv("ALERT_WEBHOOK_TOKEN")
+    if token:
+        esperado = f"Bearer {token}"
+        if not authorization or not hmac.compare_digest(
+            authorization.encode(), esperado.encode()
+        ):
+            raise HTTPException(status_code=401, detail="Token de webhook inválido")
+    ahora = datetime.now(timezone.utc).isoformat()
+    with _alertas_lock:
+        for a in body.alerts:
+            _alertas_recibidas.append({
+                "received_at": ahora,
+                "status": a.status,
+                "labels": a.labels,
+                "annotations": a.annotations,
+                "starts_at": a.startsAt,
+                "ends_at": a.endsAt,
+                "values": a.values,
+                "value_string": a.valueString,
+            })
+            GRAFANA_ALERTS.labels(a.status).inc()
+    return {"received": len(body.alerts)}
+
+
+@app.get("/alerts/notifications", tags=["Alertas"])
+def get_alert_notifications(
+    status: Optional[str] = Query(None, pattern="^(firing|resolved)$"),
+    limit: int = Query(50, ge=1, le=MAX_ALERTAS_RECIBIDAS),
+):
+    """Alertas recibidas de Grafana, de más reciente a más antigua.
+
+    Args:
+        status: Filtro opcional: ``firing`` o ``resolved``.
+        limit: Máximo de alertas a devolver (1-200).
+
+    Returns:
+        ``{"count": n, "alerts": [...]}``.
+    """
+    with _alertas_lock:
+        todas = list(_alertas_recibidas)
+    todas.reverse()
+    if status:
+        todas = [a for a in todas if a["status"] == status]
+    todas = todas[:limit]
+    return {"count": len(todas), "alerts": todas}
 
 
 @app.get("/stats", tags=["Estadísticas"])

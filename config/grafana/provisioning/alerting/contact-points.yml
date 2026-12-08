@@ -1,0 +1,20 @@
+# Punto de contacto de Grafana Unified Alerting: webhook hacia la API FastAPI.
+# La API guarda las alertas recibidas en memoria (GET /alerts/notifications).
+apiVersion: 1
+
+contactPoints:
+  - orgId: 1
+    name: FastAPI webhook
+    receivers:
+      - uid: fastapi-webhook
+        type: webhook
+        is_default: false
+        disableResolveMessage: false
+        settings:
+          url: http://workspace:8000/alerts/grafana
+          httpMethod: POST
+          # Si se define ALERT_WEBHOOK_TOKEN en la API, descomentar estas dos
+          # líneas y pasar la misma variable al contenedor de Grafana (Grafana
+          # expande ${VAR} en los ficheros de provisioning):
+          # authorization_scheme: Bearer
+          # authorization_credentials: ${ALERT_WEBHOOK_TOKEN}

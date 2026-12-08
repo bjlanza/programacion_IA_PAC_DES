@@ -212,3 +212,63 @@ def test_cliente_influx_compartido_y_cierre(monkeypatch):
     with TestClient(main.app):
         pass                                   # el lifespan cierra al apagar
     assert creados[0].cerrado is True
+
+
+def _payload(*estados):
+    return {"status": "firing", "alerts": [
+        {"status": e, "labels": {"alertname": "Máquina sobrecalentada",
+                                 "device_id": f"machine-{i}"},
+         "annotations": {"summary": "x"}, "startsAt": "2026-01-01T00:00:00Z",
+         "valueString": "[ var='B' value=85 ]"}
+        for i, e in enumerate(estados)]}
+
+
+@pytest.fixture
+def sin_alertas(monkeypatch):
+    monkeypatch.delenv("ALERT_WEBHOOK_TOKEN", raising=False)
+    main._alertas_recibidas.clear()
+    yield
+    main._alertas_recibidas.clear()
+
+
+def test_webhook_grafana_guarda_alertas(client, sin_alertas):
+    r = client.post("/alerts/grafana", json=_payload("firing", "resolved"))
+    assert r.status_code == 200
+    assert r.json() == {"received": 2}
+    assert len(main._alertas_recibidas) == 2
+
+
+def test_alertas_recibidas_filtro_orden_y_limite(client, sin_alertas):
+    client.post("/alerts/grafana", json=_payload("firing", "resolved", "firing"))
+    todas = client.get("/alerts/notifications").json()
+    assert todas["count"] == 3
+    assert [a["labels"]["device_id"] for a in todas["alerts"]] == [
+        "machine-2", "machine-1", "machine-0"]          # más reciente primero
+    firing = client.get("/alerts/notifications?status=firing").json()
+    assert {a["status"] for a in firing["alerts"]} == {"firing"}
+    assert firing["count"] == 2
+    assert client.get("/alerts/notifications?limit=1").json()["count"] == 1
+    assert client.get("/alerts/notifications?status=otro").status_code == 422
+
+
+def test_alertas_recibidas_se_limitan_a_200(client, sin_alertas):
+    client.post("/alerts/grafana", json=_payload(*["firing"] * 150))
+    client.post("/alerts/grafana", json=_payload(*["firing"] * 150))
+    assert len(main._alertas_recibidas) == main.MAX_ALERTAS_RECIBIDAS
+
+
+def test_webhook_grafana_exige_token_si_esta_definido(client, sin_alertas, monkeypatch):
+    monkeypatch.setenv("ALERT_WEBHOOK_TOKEN", "secreto")
+    p = _payload("firing")
+    assert client.post("/alerts/grafana", json=p).status_code == 401
+    mal = {"Authorization": "Bearer otro"}
+    assert client.post("/alerts/grafana", json=p, headers=mal).status_code == 401
+    ok = {"Authorization": "Bearer secreto"}
+    assert client.post("/alerts/grafana", json=p, headers=ok).status_code == 200
+    assert len(main._alertas_recibidas) == 1
+
+
+def test_webhook_grafana_cuerpo_malformado_422(client, sin_alertas):
+    assert client.post("/alerts/grafana", json={"status": "firing"}).status_code == 422
+    assert client.post("/alerts/grafana", json={"alerts": "x"}).status_code == 422
+    assert client.post("/alerts/grafana", json={"alerts": [{"labels": {}}]}).status_code == 422

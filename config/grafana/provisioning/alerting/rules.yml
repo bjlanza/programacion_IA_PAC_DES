@@ -1,0 +1,112 @@
+# Reglas de alerta sobre la telemetría (InfluxDB, datasource uid "influxdb").
+# Nota: Grafana expande $VAR en los ficheros de provisioning; por eso las
+# plantillas de anotaciones escapan el dólar como $$ ($$labels, $$values).
+apiVersion: 1
+
+groups:
+  - orgId: 1
+    name: Telemetría
+    folder: ILERNA Smart-Industry
+    interval: 1m
+    rules:
+      - uid: maquina-sobrecalentada
+        title: Máquina sobrecalentada
+        condition: C
+        for: 1m
+        noDataState: OK
+        execErrState: Error
+        isPaused: false
+        labels:
+          severity: warning
+        annotations:
+          summary: "Máquina {{ $$labels.device_id }} sobrecalentada"
+          description: >-
+            La máquina {{ $$labels.device_id }} ha alcanzado {{ $$values.B.Value }} °C
+            en los últimos 5 minutos (umbral: 80 °C).
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: influxdb
+            model:
+              refId: A
+              intervalMs: 1000
+              maxDataPoints: 43200
+              query: |
+                from(bucket: "sensores")
+                  |> range(start: -5m)
+                  |> filter(fn: (r) => r._measurement == "machine_stats")
+                  |> filter(fn: (r) => r._field == "avg_temp_c")
+                  |> group(columns: ["device_id"])
+                  |> max()
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              expression: A
+              reducer: max
+              settings:
+                mode: dropNN
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [80]
+
+      - uid: sin-datos-telemetria
+        title: Sin datos de telemetría
+        condition: C
+        for: 2m
+        noDataState: Alerting
+        execErrState: Error
+        isPaused: false
+        labels:
+          severity: critical
+        annotations:
+          summary: "No llegan datos de telemetría"
+          description: >-
+            No se ha escrito ninguna ventana en machine_stats durante los últimos
+            5 minutos. Revisar el bridge MQTT, Redpanda y el job de Flink.
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: influxdb
+            model:
+              refId: A
+              intervalMs: 1000
+              maxDataPoints: 43200
+              query: |
+                from(bucket: "sensores")
+                  |> range(start: -5m)
+                  |> filter(fn: (r) => r._measurement == "machine_stats")
+                  |> filter(fn: (r) => r._field == "count")
+                  |> group()
+                  |> count()
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              expression: A
+              reducer: last
+              settings:
+                mode: dropNN
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: lt
+                    params: [1]
