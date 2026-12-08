@@ -293,7 +293,7 @@ def render() -> None:
         CUSUM (Cumulative Sum) detecta **cambios graduales** en la media de temperatura.
         Es más sensible que un umbral fijo: detecta cuando el nivel base de una máquina
         cambia, aunque no supere el umbral de alerta.
-        Uses `ruptures` (PELT) si está instalado, o CUSUM manual en caso contrario.
+        Usa `ruptures` (PELT) si está instalado, o CUSUM manual en caso contrario.
         """)
 
         cusum_c1, cusum_c2 = st.columns([2, 1])

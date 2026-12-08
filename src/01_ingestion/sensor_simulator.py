@@ -19,6 +19,14 @@ Schema publicado:
 
 Uso:
   python src/01_ingestion/sensor_simulator.py [--machines N] [--interval S] [--fault-rate F]
+                                              [--reset-chain]
+
+Persistencia de la cadena:
+  El último hash de cada dispositivo se guarda en un JSON (env SIM_CHAIN_STATE,
+  por defecto /tmp/sim_chain_state.json). Así, si solo se reinicia el simulador,
+  la cadena continúa donde se quedó y Flink (que conserva su estado) sigue
+  aceptando los mensajes. Tras purgar los topics/estado de Flink hay que usar
+  --reset-chain para que ambos vuelvan a empezar desde GENESIS.
 """
 
 import argparse
@@ -54,6 +62,7 @@ MACHINE_PROFILES = {
 
 UNITS = ["C", "F", "K"]
 GENESIS_HASH = "0" * 64   # hash inicial de la cadena (bloque génesis)
+CHAIN_STATE_FILE = os.getenv("SIM_CHAIN_STATE", "/tmp/sim_chain_state.json")
 
 _running = True
 # Estado de la cadena de hashes por dispositivo (en memoria del simulador)
@@ -79,13 +88,57 @@ def compute_hash(payload: dict, prev_hash: str) -> str:
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
-def sign_message(payload: dict, device_id: str) -> dict:
-    """Añade prev_hash y hash al payload y actualiza el estado de la cadena."""
+def sign_message(payload: dict, device_id: str, advance: bool = True) -> dict:
+    """Añade prev_hash y hash al payload.
+
+    Si advance=True (por defecto) actualiza el estado de la cadena: el siguiente
+    mensaje se encadenará a este. Con advance=False el mensaje se firma pero la
+    cadena NO avanza; se usa para mensajes que el bridge va a rechazar (Flink
+    nunca los verá, así que no deben formar parte de la cadena).
+    """
     prev_hash = _chain_state.get(device_id, GENESIS_HASH)
     payload["prev_hash"] = prev_hash
     payload["hash"]      = compute_hash(payload, prev_hash)
-    _chain_state[device_id] = payload["hash"]
+    if advance:
+        _chain_state[device_id] = payload["hash"]
     return payload
+
+
+# ── Persistencia del estado de la cadena ──────────────────────
+
+def load_chain_state(path: str | None = None) -> dict[str, str]:
+    """Lee el estado guardado. Si el fichero no existe o está corrupto, {} (GENESIS)."""
+    path = path or CHAIN_STATE_FILE
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        if isinstance(data, dict):
+            return {str(k): str(v) for k, v in data.items()}
+    except FileNotFoundError:
+        pass
+    except (OSError, ValueError) as e:
+        log.warning("Estado de cadena ilegible (%s); se empieza desde GENESIS", e)
+    return {}
+
+
+def save_chain_state(path: str | None = None) -> None:
+    """Guarda _chain_state de forma atómica (fichero temporal + rename)."""
+    path = path or CHAIN_STATE_FILE
+    tmp = path + ".tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(_chain_state, f)
+        os.replace(tmp, path)
+    except OSError as e:
+        log.warning("No se pudo guardar el estado de la cadena: %s", e)
+
+
+def reset_chain_state(path: str | None = None) -> None:
+    """Borra el fichero de estado (usar tras purgar topics / reiniciar Flink)."""
+    try:
+        os.remove(path or CHAIN_STATE_FILE)
+    except FileNotFoundError:
+        pass
 
 
 # ── Generación de lecturas ────────────────────────────────────
@@ -122,18 +175,25 @@ def generate_fault(machine_id: str) -> str:
     ])
     if fault_type == "bad_json":
         return "{device_id: machine-bad, INVALID..."
+    # OJO con la cadena: el bridge rechaza missing_field y bad_unit, así que
+    # Flink nunca los recibe. Se firman con advance=False para que no avancen
+    # _chain_state; si avanzaran, todos los mensajes posteriores del dispositivo
+    # fallarían la verificación (prev_hash no coincide) y acabarían en la DLQ.
     elif fault_type == "missing_field":
         payload = {"device_id": machine_id, "unit": "C",
                    "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
-        return json.dumps(sign_message(payload, machine_id))
+        return json.dumps(sign_message(payload, machine_id, advance=False))
     elif fault_type == "extreme_temp":
+        # Sí pasa el bridge (es numérico y la unidad es válida) y llega a Flink,
+        # por eso este mensaje DEBE avanzar la cadena. La normalización lo
+        # rechazará después por temperatura fuera de rango.
         payload = {"device_id": machine_id, "temperature": 99999.0, "unit": "C",
                    "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
         return json.dumps(sign_message(payload, machine_id))
     elif fault_type == "bad_unit":
         payload = {"device_id": machine_id, "temperature": 75.0, "unit": "RANKINE",
                    "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
-        return json.dumps(sign_message(payload, machine_id))
+        return json.dumps(sign_message(payload, machine_id, advance=False))
     else:  # broken_chain: mensaje válido pero con hash manipulado
         last_good = _chain_state.get(machine_id, GENESIS_HASH)
         payload = generate_reading(machine_id, time.time())   # avanza _chain_state...
@@ -168,6 +228,12 @@ def run(machines: list[str], interval: float, fault_rate: float, once: bool):
     log.info("Simulando %d máquina(s) | intervalo=%.1fs | fault_rate=%.0f%% | hash-chaining=ON",
              len(machines), interval, fault_rate * 100)
 
+    # Continuar la cadena donde se quedó (útil si solo se reinicia el simulador)
+    _chain_state.update(load_chain_state())
+    if _chain_state:
+        log.info("Cadena restaurada desde %s (%d dispositivos)",
+                 CHAIN_STATE_FILE, len(_chain_state))
+
     start = time.time()
     while _running:
         t = time.time() - start
@@ -184,6 +250,7 @@ def run(machines: list[str], interval: float, fault_rate: float, once: bool):
             result = client.publish(MQTT_TOPIC, payload, qos=1)
             if result.rc != mqtt.MQTT_ERR_SUCCESS:
                 log.error("Error MQTT publish rc=%s", result.rc)
+            save_chain_state()   # barato: solo unos pocos dispositivos
 
         if once:
             break
@@ -204,7 +271,13 @@ if __name__ == "__main__":
     parser.add_argument("--interval",   type=float, default=2.0,  help="Segundos entre rondas")
     parser.add_argument("--fault-rate", type=float, default=0.05, help="Tasa de fallos 0.0-1.0")
     parser.add_argument("--once",       action="store_true",      help="Una ronda y salir")
+    parser.add_argument("--reset-chain", action="store_true",
+                        help="Borra el estado de la cadena (empezar desde GENESIS)")
     args = parser.parse_args()
+
+    if args.reset_chain:
+        reset_chain_state()
+        log.info("Estado de cadena borrado (%s)", CHAIN_STATE_FILE)
 
     n = max(1, min(args.machines, len(MACHINE_PROFILES)))
     run(list(MACHINE_PROFILES.keys())[:n], args.interval, args.fault_rate, args.once)

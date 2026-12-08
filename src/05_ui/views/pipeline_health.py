@@ -29,7 +29,7 @@ def render() -> None:
         "InfluxDB":  (INFLUX_URL + "/health",           "GET"),
         "Flink":     (FLINK_URL + "/overview",          "GET"),
     }
-    minio_url = f"http://{MINIO_ENDPOINT}/minio/health/live"
+    minio_url = f"http://{MINIO_ENDPOINT}/health"
 
     svc_cols = st.columns(4)
     for idx, (name, (url, _)) in enumerate(services.items()):

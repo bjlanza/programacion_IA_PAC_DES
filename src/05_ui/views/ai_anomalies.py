@@ -15,6 +15,10 @@ from datasources import (
 )
 
 
+# Máximo de lecturas enviadas a FastAPI en "Analizar todas" (1 llamada HTTP por lectura)
+MAX_FILAS_ANALISIS = 300
+
+
 def render() -> None:
     st.subheader("🤖 IA Cloud — Detección de Anomalías con IsolationForest")
     st.markdown("""
@@ -76,9 +80,9 @@ def render() -> None:
     st.markdown("**Predicción manual**")
     col_m, col_t, col_btn = st.columns([2, 2, 1])
     with col_m:
-        pred_device = st.selectbox("Máquina", list({
+        pred_device = st.selectbox("Máquina", sorted([
             "machine-001", "machine-002", "machine-003", "machine-004", "machine-005"
-        }))
+        ]))
     with col_t:
         pred_temp = st.number_input("Temperatura (°C)", value=75.0, min_value=-50.0, max_value=200.0)
     with col_btn:
@@ -118,8 +122,17 @@ def render() -> None:
         if hist_df.empty:
             st.warning("Sin datos en InfluxDB.")
         else:
+            if len(hist_df) > MAX_FILAS_ANALISIS:
+                st.caption(
+                    f"Se analizan solo las últimas {MAX_FILAS_ANALISIS} de {len(hist_df)} "
+                    "lecturas (una llamada HTTP a FastAPI por lectura)."
+                )
+                hist_df = hist_df.tail(MAX_FILAS_ANALISIS)
             results = []
-            for _, row in hist_df.iterrows():
+            barra = st.progress(0.0, text="Analizando lecturas...")
+            total_filas = len(hist_df)
+            for i, (_, row) in enumerate(hist_df.iterrows(), start=1):
+                barra.progress(i / total_filas, text=f"Analizando lecturas... {i}/{total_filas}")
                 try:
                     resp = requests.get(
                         f"{FASTAPI_URL}/machines/{row['device_id']}/predict",
@@ -138,6 +151,8 @@ def render() -> None:
                         })
                 except Exception:
                     pass
+
+            barra.empty()
 
             if not results:
                 st.warning("No se obtuvo respuesta de la API. ¿Está FastAPI corriendo (`api`)? ¿Está el modelo entrenado?")

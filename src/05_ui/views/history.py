@@ -13,6 +13,20 @@ from datasources import (
 )
 
 
+def _con_alpha(color: str, alpha: float) -> str:
+    """Convierte un color Plotly (#RRGGBB o rgb(r,g,b)) a rgba(r,g,b,alpha)."""
+    c = color.strip()
+    if c.startswith("#"):
+        c = c.lstrip("#")
+        if len(c) == 3:
+            c = "".join(ch * 2 for ch in c)
+        r, g, b = (int(c[i:i + 2], 16) for i in (0, 2, 4))
+        return f"rgba({r},{g},{b},{alpha})"
+    if c.startswith("rgb("):
+        return c.replace("rgb(", "rgba(").rstrip(")") + f",{alpha})"
+    return c
+
+
 def render() -> None:
     h_col1, h_col2, h_col3 = st.columns([3, 2, 2])
     with h_col1:
@@ -53,7 +67,7 @@ def render() -> None:
                     x=pd.concat([d["ts"], d["ts"].iloc[::-1]]),
                     y=list(d["avg_temp_c"] + sig) + list((d["avg_temp_c"] - sig).iloc[::-1]),
                     fill="toself",
-                    fillcolor=color.replace("rgb", "rgba").replace(")", ",0.12)") if color.startswith("rgb") else color,
+                    fillcolor=_con_alpha(color, 0.12),
                     line=dict(width=0),
                     showlegend=False,
                     name=f"{dev} ±1σ",

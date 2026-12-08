@@ -14,7 +14,11 @@ from datasources import (
 
 def render() -> None:
     alert_range = st.slider("Buscar alertas en los últimos (min)", 10, 1440, 120, key="alert_range")
-    alerts_df = query_alerts(alert_range)
+    try:
+        alerts_df = query_alerts(alert_range)
+    except Exception as e:
+        st.error(f"❌ No se pudo consultar InfluxDB: {e}. No se puede saber si hay alertas.")
+        return
 
     if alerts_df.empty:
         st.success(f"✅ Sin alertas en los últimos {alert_range} minutos.")

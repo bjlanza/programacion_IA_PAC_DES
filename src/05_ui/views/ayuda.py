@@ -161,6 +161,10 @@ streamlit run src/05_ui/app.py --server.port 8501
 
     # ── Servicios ────────────────────────────────────────────
     st.markdown("### Servicios Docker")
+    st.caption(
+        "Este dashboard es la web / UI del proyecto (Streamlit, alias `ui`). "
+        "Grafana, Flink UI y Redpanda Console son interfaces de otras herramientas."
+    )
     services_info = [
         ("Mosquitto",       "11883",       "Broker MQTT",                    "anónimo"),
         ("Grafana",         "13000",       "Dashboards",                     "acceso anónimo"),

@@ -364,7 +364,7 @@ Ejemplos de mensajes en `sensors_invalid`:
 - `temperature IS NOT NULL`
 - `UPPER(TRIM(unit)) IN ('C', 'F', 'K')`
 - `to_celsius(temperature, unit) >= -50.0`
-- `to_celsius(temperature, unit) <= 1000.0`
+- `to_celsius(temperature, unit) <= 200.0`
 
 ### Schema de salida (topic `sensors_clean`)
 

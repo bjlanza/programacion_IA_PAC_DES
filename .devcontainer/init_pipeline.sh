@@ -29,6 +29,9 @@ if [[ -n "${RP_ID}" ]]; then
 else
   echo -e "    ${YELLOW}⚠️  Redpanda no encontrado${NC}"
 fi
+# La cadena hash empieza de cero junto con los topics y el estado de Flink.
+# Si 'sim' ya estaba corriendo, reinícialo después (Ctrl+C y 'sim').
+rm -f "${SIM_CHAIN_STATE:-/tmp/sim_chain_state.json}"
 
 # ── 2. Bucket RustFS ──────────────────────────────────────────
 echo ""

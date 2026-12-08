@@ -2,8 +2,8 @@
 app.py - Dashboard Streamlit — ILERNA Smart-Industry (Hito 4)
 
 Punto de entrada: configura la página, la barra lateral y reparte cada pestaña
-a su módulo en views/. Los accesos a datos están en data.py y la configuración
-(variables de entorno) en config.py.
+a su módulo en views/. Los accesos a datos están en datasources.py y la configuración
+(variables de entorno) en settings.py.
 
 Pestañas (views/):
   📡 Tiempo Real       — realtime.py        Temperatura actual de cada máquina (InfluxDB)
@@ -73,7 +73,8 @@ def _service_status() -> None:
 # ── Sidebar ───────────────────────────────────────────────────
 with st.sidebar:
     st.header("⚙️ Opciones")
-    range_min = st.slider("Ventana tiempo real (min)", 1, 120, 15)
+    range_min = st.slider("Ventana Tiempo Real (min)", 1, 120, 15,
+                         help="Solo afecta a la pestaña 📡 Tiempo Real. Las demás pestañas tienen su propio selector.")
     st.toggle("Auto-refresco", value=True, key="auto_refresh")
     if st.button("🔄 Refrescar"):
         st.rerun()

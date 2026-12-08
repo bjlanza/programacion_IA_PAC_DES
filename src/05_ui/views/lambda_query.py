@@ -13,6 +13,7 @@ from datasources import (
     query_history,
     query_cold_path,
     query_lambda_federated,
+    LAMBDA_ROW_LIMIT,
 )
 
 
@@ -24,11 +25,16 @@ def render() -> None:
     | Path | Tecnología | Latencia | Uso |
     |------|-----------|----------|-----|
     | **Hot** (tiempo real) | Flink → InfluxDB | segundos | Alertas, monitorización |
-    | **Cold** (histórico) | Flink → RustFS/Parquet | minutos | Análisis mensual, ML |
+    | **Cold** (histórico) | `kafka_to_minio.py` → RustFS (NDJSON) | minutos | Análisis mensual, ML |
 
     **DuckDB** actúa como capa de consulta unificada: hace `UNION ALL` de ambas fuentes
     en memoria sin mover datos, gracias a la extensión `httpfs` para S3.
     """)
+    st.caption(
+        "Hot = medias de 1 min por máquina (InfluxDB, escritas por Flink). "
+        "Cold = lecturas individuales (NDJSON en RustFS, escritas por kafka_to_minio.py). "
+        f"Cada fuente se limita a sus últimas {LAMBDA_ROW_LIMIT:,} filas."
+    )
 
     col1, col2 = st.columns(2)
     with col1:
@@ -41,12 +47,9 @@ def render() -> None:
             hot_df = query_history(hist_range_l)
             if not hot_df.empty:
                 hot_df = hot_df.rename(columns={"avg_temp_c": "value"})
-                hot_df["ts"] = hot_df["ts"].astype(str)
 
-        with st.spinner("Consultando RustFS Parquet (cold path)..."):
+        with st.spinner("Consultando RustFS NDJSON (cold path)..."):
             cold_df = query_cold_path()
-            if not cold_df.empty and "ts" in cold_df.columns:
-                cold_df["ts"] = cold_df["ts"].astype(str)
 
         hot_count  = len(hot_df)  if not hot_df.empty  else 0
         cold_count = len(cold_df) if not cold_df.empty else 0
@@ -77,6 +80,11 @@ def render() -> None:
                 xaxis=dict(showticklabels=False),
             )
             st.plotly_chart(fig_prop, width='stretch')
+
+        if hot_count >= LAMBDA_ROW_LIMIT:
+            st.caption(f"Hot: mostrando los últimos {LAMBDA_ROW_LIMIT:,} registros (límite alcanzado).")
+        if cold_count >= LAMBDA_ROW_LIMIT:
+            st.caption(f"Cold: mostrando los últimos {LAMBDA_ROW_LIMIT:,} registros (límite alcanzado).")
 
         if hot_count + cold_count == 0:
             st.warning("Sin datos en ninguna fuente. ¿Está el pipeline corriendo?")
@@ -112,7 +120,7 @@ def render() -> None:
                 y="value",
                 color="trace_key",
                 symbol="source",
-                title="Vista unificada Lambda: Hot (InfluxDB) + Cold (RustFS Parquet)",
+                title="Vista unificada Lambda: Hot (InfluxDB) + Cold (RustFS NDJSON)",
                 labels={"ts_dt": "Tiempo", "value": "Temperatura media (°C)", "trace_key": "Fuente, device_id"},
                 template="plotly_dark",
                 color_discrete_map=_color_map,
@@ -133,7 +141,7 @@ def render() -> None:
             st.subheader("Estadísticas por fuente y máquina (DuckDB in-memory)")
             conn = duckdb.connect()
             conn.register("unified", unified)
-            stats_df = conn.execute("""
+            stats_df = conn.execute(f"""
                 SELECT
                     source,
                     device_id,
@@ -142,7 +150,7 @@ def render() -> None:
                     ROUND(MIN(value), 2)        AS min_c,
                     ROUND(MAX(value), 2)        AS max_c,
                     ROUND(STDDEV(value), 2)     AS desv_std,
-                    SUM(CASE WHEN value > 80.0 THEN 1 ELSE 0 END) AS sobre_umbral
+                    SUM(CASE WHEN value > {ALERT_THRESHOLD} THEN 1 ELSE 0 END) AS sobre_umbral
                 FROM unified
                 WHERE value IS NOT NULL
                 GROUP BY source, device_id
@@ -167,7 +175,7 @@ def render() -> None:
                     part_df.sort_values(["year", "month", "day", "hour"]),
                     x="particion",
                     y="registros",
-                    title="Registros Parquet por partición hora (RustFS cold path)",
+                    title="Registros NDJSON por partición hora (RustFS cold path)",
                     template="plotly_dark",
                     color="registros",
                     color_continuous_scale="Blues",

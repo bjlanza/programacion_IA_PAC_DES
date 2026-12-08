@@ -1,4 +1,4 @@
-"""Acceso a datos del dashboard: InfluxDB (hot), RustFS/DuckDB (cold), Flink y Kafka."""
+"""Acceso a datos del dashboard: InfluxDB (hot), RustFS/DuckDB (cold NDJSON), Flink y Kafka."""
 
 import warnings
 import json
@@ -28,6 +28,9 @@ from settings import (
 )
 
 warnings.simplefilter("ignore", MissingPivotFunction)
+
+# Máximo de filas que devuelve cada fuente (hot / cold) en la query Lambda.
+LAMBDA_ROW_LIMIT = 5000
 
 # ── Helpers InfluxDB ──────────────────────────────────────────
 
@@ -90,7 +93,11 @@ def query_history(range_minutes: int) -> pd.DataFrame:
 
 @st.cache_data(ttl=REFRESH_SEC, show_spinner=False)
 def query_alerts(range_minutes: int) -> pd.DataFrame:
-    """Registros con alerta activa."""
+    """Registros con alerta activa.
+
+    Si InfluxDB falla se lanza la excepción (st.cache_data no cachea errores)
+    para que la vista distinga "sin alertas" de "consulta fallida".
+    """
     api = get_influx().query_api()
     query = f"""
     from(bucket: "{INFLUX_BUCKET}")
@@ -100,17 +107,18 @@ def query_alerts(range_minutes: int) -> pd.DataFrame:
       |> filter(fn: (r) => r._value > {ALERT_THRESHOLD})
       |> sort(columns: ["_time"], desc: true)
     """
-    try:
-        df = api.query_data_frame(query, org=INFLUX_ORG)
-        if df.empty:
+    df = api.query_data_frame(query, org=INFLUX_ORG)
+    if isinstance(df, list):
+        if not df:
             return pd.DataFrame()
-        df = df[["_time", "device_id", "_value"]].rename(
-            columns={"_time": "ts", "_value": "avg_temp_c"}
-        )
-        df["ts"] = pd.to_datetime(df["ts"], utc=True)
-        return df
-    except Exception:
+        df = pd.concat(df, ignore_index=True)
+    if df.empty:
         return pd.DataFrame()
+    df = df[["_time", "device_id", "_value"]].rename(
+        columns={"_time": "ts", "_value": "avg_temp_c"}
+    )
+    df["ts"] = pd.to_datetime(df["ts"], utc=True)
+    return df
 
 
 # ── DuckDB helpers ────────────────────────────────────────────
@@ -141,7 +149,7 @@ def query_cold_path() -> pd.DataFrame:
         df = conn.execute(f"""
             SELECT device_id,
                    CAST(temperature_c AS DOUBLE) AS value,
-                   ts,
+                   TRY_CAST(ts AS TIMESTAMPTZ) AS ts,
                    CAST(year  AS VARCHAR) AS year,
                    CAST(month AS VARCHAR) AS month,
                    CAST(day   AS VARCHAR) AS day,
@@ -157,10 +165,11 @@ def query_cold_path() -> pd.DataFrame:
             )
             WHERE temperature_c IS NOT NULL
               AND device_id IS NOT NULL
-            ORDER BY ts DESC
-            LIMIT 5000
+            ORDER BY TRY_CAST(ts AS TIMESTAMPTZ) DESC NULLS LAST
+            LIMIT {LAMBDA_ROW_LIMIT}
         """).df()
         if not df.empty:
+            df["ts"] = pd.to_datetime(df["ts"], utc=True, errors="coerce")
             df["source"] = "minio-json"
         return df
     except Exception:
@@ -169,40 +178,43 @@ def query_cold_path() -> pd.DataFrame:
         conn.close()
 
 
+def _normalizar_ts(df: pd.DataFrame) -> pd.DataFrame:
+    """Copia del DataFrame con `ts` como datetime UTC real (no texto)."""
+    df = df.copy()
+    df["ts"] = pd.to_datetime(df["ts"], utc=True, errors="coerce")
+    return df
+
+
 def query_lambda_federated(hot_df: pd.DataFrame, cold_df: pd.DataFrame) -> pd.DataFrame:
     """
     Query federada Lambda Architecture con DuckDB en memoria.
 
     Combina:
-      · hot_df  → datos recientes de InfluxDB (hot path, baja latencia)
-      · cold_df → datos históricos de RustFS Parquet (cold path, alta escala)
+      · hot_df  → medias de 1 min recientes de InfluxDB (hot path, baja latencia)
+      · cold_df → lecturas individuales NDJSON de RustFS (cold path, escritas por
+                  kafka_to_minio.py)
 
-    DuckDB hace un UNION ALL en memoria sin necesidad de mover datos a disco.
+    Ambos `ts` se normalizan a TIMESTAMPTZ (UTC) antes del UNION ALL, de modo que
+    el orden es cronológico real y no alfabético. El límite se aplica a cada
+    fuente por separado (LAMBDA_ROW_LIMIT) para que ninguna deje a la otra sin filas.
     """
     if hot_df.empty and cold_df.empty:
         return pd.DataFrame()
 
     conn = duckdb.connect()
     try:
-        # Registrar DataFrames como tablas virtuales en DuckDB
+        conn.execute("SET TimeZone = 'UTC'")
+        partes = []
         if not hot_df.empty:
-            conn.register("hot_data",  hot_df)
+            conn.register("hot_data", _normalizar_ts(hot_df[["device_id", "value", "ts"]]))
+            partes.append(f"""(SELECT device_id, value, ts, 'InfluxDB (hot)' AS source
+                FROM hot_data WHERE ts IS NOT NULL ORDER BY ts DESC LIMIT {LAMBDA_ROW_LIMIT})""")
         if not cold_df.empty:
-            conn.register("cold_data", cold_df)
+            conn.register("cold_data", _normalizar_ts(cold_df[["device_id", "value", "ts"]]))
+            partes.append(f"""(SELECT device_id, value, ts, 'RustFS (cold)' AS source
+                FROM cold_data WHERE ts IS NOT NULL ORDER BY ts DESC LIMIT {LAMBDA_ROW_LIMIT})""")
 
-        if not hot_df.empty and not cold_df.empty:
-            query = """
-            SELECT device_id, value, ts, 'InfluxDB (hot)'  AS source FROM hot_data
-            UNION ALL
-            SELECT device_id, value, ts, 'RustFS (cold)' AS source FROM cold_data
-            ORDER BY ts DESC
-            LIMIT 5000
-            """
-        elif not hot_df.empty:
-            query = "SELECT device_id, value, ts, 'InfluxDB (hot)' AS source FROM hot_data ORDER BY ts DESC"
-        else:
-            query = "SELECT device_id, value, ts, 'RustFS (cold)' AS source FROM cold_data ORDER BY ts DESC LIMIT 5000"
-
+        query = " UNION ALL ".join(partes) + " ORDER BY ts DESC"
         return conn.execute(query).df()
     finally:
         conn.close()
@@ -251,10 +263,49 @@ def get_kafka_offsets(topics: list) -> dict:
     return result
 
 
+def _topic_watermarks(topic: str, group_id: str) -> dict:
+    """{partición: (low, high)} de un topic. Lanza excepción si Kafka falla."""
+    from confluent_kafka.admin import AdminClient
+    admin = AdminClient({"bootstrap.servers": KAFKA_BROKER, "socket.timeout.ms": 3000})
+    meta = admin.list_topics(timeout=3)
+    if topic not in meta.topics:
+        return {}
+    c = Consumer({
+        "bootstrap.servers":  KAFKA_BROKER,
+        "group.id":           group_id,
+        "auto.offset.reset":  "latest",
+        "enable.auto.commit": False,
+        "socket.timeout.ms":  3000,
+    })
+    try:
+        return {
+            p: c.get_watermark_offsets(TopicPartition(topic, p), timeout=3)
+            for p in meta.topics[topic].partitions
+        }
+    finally:
+        c.close()
+
+
+def _topic_total(topic: str, group_id: str) -> int:
+    """Total de mensajes del topic sumando todas las particiones (-1 si falla)."""
+    try:
+        return sum(high - low for low, high in _topic_watermarks(topic, group_id).values())
+    except Exception:
+        return -1
+
+
+def get_dlq_total() -> int:
+    """Total de mensajes en sensors_invalid (DLQ), todas las particiones (-1 si falla)."""
+    return _topic_total("sensors_invalid", "streamlit-dlq-offset-checker")
+
+
 def get_dlq_messages(max_msgs: int = 20) -> list:
-    """Lee los últimos N mensajes del topic sensors_invalid (DLQ)."""
+    """Lee los ÚLTIMOS N mensajes del topic sensors_invalid (DLQ)."""
     msgs = []
     try:
+        marcas = _topic_watermarks("sensors_invalid", "streamlit-dlq-offset-checker")
+        if not marcas:
+            return msgs
         c = Consumer({
             "bootstrap.servers":  KAFKA_BROKER,
             "group.id":           "streamlit-dlq-viewer",
@@ -263,45 +314,36 @@ def get_dlq_messages(max_msgs: int = 20) -> list:
             "socket.timeout.ms":  3000,
             "session.timeout.ms": 6000,
         })
-        c.assign([TopicPartition("sensors_invalid", 0, 0)])
-        deadline = time.time() + 3
-        while len(msgs) < max_msgs and time.time() < deadline:
-            msg = c.poll(0.5)
-            if msg is None:
-                break
-            if msg.error():
-                break
-            try:
-                msgs.append(json.loads(msg.value().decode("utf-8")))
-            except Exception:
-                pass
-        c.close()
+        try:
+            # Cada partición se lee desde (high - N); se pide N como máximo por partición
+            asignar = {
+                p: max(low, high - max_msgs)
+                for p, (low, high) in marcas.items() if high > low
+            }
+            if not asignar:
+                return msgs
+            c.assign([TopicPartition("sensors_invalid", p, off) for p, off in asignar.items()])
+            pendientes = {p: marcas[p][1] - off for p, off in asignar.items()}
+            deadline = time.time() + 3
+            while any(v > 0 for v in pendientes.values()) and time.time() < deadline:
+                msg = c.poll(0.5)
+                if msg is None or msg.error():
+                    continue
+                pendientes[msg.partition()] -= 1
+                try:
+                    msgs.append(json.loads(msg.value().decode("utf-8")))
+                except Exception:
+                    pass
+        finally:
+            c.close()
     except Exception:
         pass
-    return msgs
+    return msgs[-max_msgs:]
 
 
 def get_verified_count() -> int:
-    """Estima mensajes en sensors_verified leyendo el offset máximo."""
-    try:
-        from confluent_kafka.admin import AdminClient
-        admin = AdminClient({"bootstrap.servers": KAFKA_BROKER, "socket.timeout.ms": 3000})
-        meta = admin.list_topics(timeout=3)
-        if "sensors_verified" not in meta.topics:
-            return 0
-        c = Consumer({
-            "bootstrap.servers":  KAFKA_BROKER,
-            "group.id":           "streamlit-offset-checker",
-            "auto.offset.reset":  "latest",
-            "enable.auto.commit": False,
-            "socket.timeout.ms":  3000,
-        })
-        partitions = [TopicPartition("sensors_verified", p) for p in meta.topics["sensors_verified"].partitions]
-        _, high = c.get_watermark_offsets(partitions[0], timeout=3)
-        c.close()
-        return high
-    except Exception:
-        return -1
+    """Total de mensajes en sensors_verified (suma de todas las particiones; -1 si falla)."""
+    return _topic_total("sensors_verified", "streamlit-offset-checker")
 
 
 @st.cache_data(ttl=10, show_spinner=False)

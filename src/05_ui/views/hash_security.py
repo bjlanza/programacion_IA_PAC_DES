@@ -5,8 +5,13 @@ import plotly.express as px
 import streamlit as st
 from datasources import (
     get_dlq_messages,
+    get_dlq_total,
     get_verified_count,
 )
+
+
+# Mensajes de la DLQ que se leen y muestran (los más recientes)
+DLQ_MAX_MENSAJES = 100
 
 
 def render() -> None:
@@ -26,16 +31,17 @@ def render() -> None:
 
     # ── Métricas de alto nivel ────────────────────────────────
     verified_total = get_verified_count()
-    dlq_msgs = get_dlq_messages(100)
+    dlq_total = get_dlq_total()
+    dlq_msgs = get_dlq_messages(DLQ_MAX_MENSAJES)
 
     m1, m2, m3 = st.columns(3)
     m1.metric("Mensajes verificados (offset)", verified_total if verified_total >= 0 else "—")
-    m2.metric("Mensajes en DLQ (sensors_invalid)", len(dlq_msgs))
-    if verified_total > 0 and dlq_msgs:
-        integrity = verified_total / (verified_total + len(dlq_msgs)) * 100
+    m2.metric("Mensajes en DLQ (sensors_invalid)", dlq_total if dlq_total >= 0 else "—")
+    if verified_total >= 0 and dlq_total >= 0 and verified_total + dlq_total > 0:
+        integrity = verified_total / (verified_total + dlq_total) * 100
         m3.metric("Integridad estimada", f"{integrity:.1f}%")
     elif verified_total > 0:
-        m3.metric("Integridad", "100%")
+        m3.metric("Integridad", "—")
     else:
         m3.metric("Integridad", "—")
 
@@ -43,7 +49,11 @@ def render() -> None:
 
     # ── Mensajes DLQ ─────────────────────────────────────────
     st.markdown("### Últimos mensajes rechazados (DLQ)")
-    if not dlq_msgs:
+    if dlq_total > DLQ_MAX_MENSAJES:
+        st.caption(f"Mostrando los últimos {DLQ_MAX_MENSAJES} de {dlq_total} mensajes rechazados.")
+    if dlq_total < 0:
+        st.warning("No se pudo consultar Kafka (DLQ).")
+    elif not dlq_msgs:
         st.success("✅ DLQ vacío — ningún mensaje ha sido rechazado.")
     else:
         dlq_rows = []
@@ -94,7 +104,8 @@ def render() -> None:
         st.markdown("""
         ```
         Mensaje N:
-          content = {device_id, temperature, unit, ts, _ingested_at}
+          content = mensaje sin {hash, prev_hash, _ingested_at, _mqtt_topic, _mqtt_qos}
+                    (p. ej. device_id, temperature_c, unit, ts)
           hash    = SHA256(json(content, sort_keys=True) + prev_hash)
           prev_hash = hash del mensaje N-1 (o "0"*64 para el primero)
 

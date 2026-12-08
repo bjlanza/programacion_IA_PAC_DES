@@ -18,7 +18,7 @@ Criterios de invalidez (cualquiera es suficiente):
   · temperature NULL (JSON malformado o campo ausente)
   · unit NULL o no reconocida (no es C, F ni K)
   · temperatura convertida a °C < -50°C  (físicamente imposible en industria)
-  · temperatura convertida a °C > 1000°C (físicamente imposible en industria)
+  · temperatura convertida a °C > 200°C  (físicamente imposible en industria)
 
 Ejecutar en el contenedor jobmanager:
   flink run -py /opt/flink/jobs/flink_normalization_job.py
@@ -52,7 +52,7 @@ KAFKA_DLQ    = os.getenv("KAFKA_DLQ",   "sensors_invalid")
 KAFKA_GROUP  = os.getenv("KAFKA_GROUP",  "flink-normalization")
 
 TEMP_MIN_C = -50.0
-TEMP_MAX_C = 1000.0
+TEMP_MAX_C = 200.0
 
 
 # ── UDF: Conversión de unidades ───────────────────────────────
