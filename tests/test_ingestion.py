@@ -99,6 +99,50 @@ def test_validate_acepta_valido():
     assert bridge.validate(_msg()) is None
 
 
+# ── Latencia de ingesta ──────────────────────────────────────
+
+_T0 = 1_780_000_000_000  # ms epoch de referencia
+
+
+def _iso(ms, sufijo="Z"):
+    from datetime import datetime, timezone
+    return datetime.fromtimestamp(ms / 1000, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S") + sufijo
+
+
+def test_latencia_iso_con_z():
+    assert bridge.ingest_latency_s(_iso(_T0 - 1500), _T0) == pytest.approx(1.5, abs=0.5)
+    assert bridge.ingest_latency_s(_iso(_T0), _T0 + 2000) == pytest.approx(2.0, abs=1.0)
+
+
+def test_latencia_con_zona_y_naive():
+    con_offset = bridge.ingest_latency_s(_iso(_T0 - 3000, "+00:00"), _T0)
+    naive = bridge.ingest_latency_s(_iso(_T0 - 3000, ""), _T0)  # sin zona = UTC
+    assert con_offset == pytest.approx(naive)
+    # +02:00: la misma hora local es 2 h antes en UTC → 2 h de latencia
+    local = _iso(_T0, "+02:00")
+    assert bridge.ingest_latency_s(local, _T0) == pytest.approx(7200, abs=1)
+
+
+def test_latencia_numerica_segundos_y_ms():
+    assert bridge.ingest_latency_s(_T0 / 1000 - 2, _T0) == pytest.approx(2.0)
+    assert bridge.ingest_latency_s(_T0 - 2000, _T0) == pytest.approx(2.0)
+
+
+@pytest.mark.parametrize("basura", ["", "no-es-fecha", None, [], {}, True, float("nan")])
+def test_latencia_basura_devuelve_none(basura):
+    assert bridge.ingest_latency_s(basura, _T0) is None
+
+
+def test_latencia_desfase_de_reloj():
+    # futuro dentro de 5 s → 0; más allá → None
+    assert bridge.ingest_latency_s(_iso(_T0 + 2000), _T0) == 0.0
+    assert bridge.ingest_latency_s(_iso(_T0 + 60_000), _T0) is None
+
+
+def test_latencia_mayor_de_un_dia_devuelve_none():
+    assert bridge.ingest_latency_s(_iso(_T0 - 90_000_000), _T0) is None
+
+
 # ── Reintento del bridge ─────────────────────────────────────
 
 class _FakeProducer:

@@ -42,15 +42,17 @@ import math
 import os
 import signal
 import time
+from datetime import datetime, timezone
 from typing import Optional
 
 import paho.mqtt.client as mqtt
 from confluent_kafka import Producer
 
 try:  # prometheus_client es opcional: sin él el puente funciona sin métricas
-    from prometheus_client import CollectorRegistry, Counter, start_http_server
+    from prometheus_client import CollectorRegistry, Counter, Histogram, start_http_server
 except ImportError:  # pragma: no cover
     Counter = None
+    Histogram = None
     start_http_server = None
     CollectorRegistry = None
 
@@ -111,6 +113,9 @@ class _NoMetric:
     def inc(self, amount=1):
         pass
 
+    def observe(self, value):
+        pass
+
 
 def _counter(name: str, doc: str, labels=()):
     """Crea un Counter de Prometheus, o un sustituto inerte si no hay librería."""
@@ -126,6 +131,61 @@ M_INVALID   = _counter("iot_bridge_messages_invalid_total",
 M_ERRORS    = _counter("iot_bridge_errors_total", "Errores de producción/entrega a Kafka")
 M_RETRIES   = _counter("iot_bridge_produce_retries_total",
                        "Reintentos de produce por buffer lleno")
+
+M_LATENCY = (
+    Histogram(
+        "iot_bridge_ingest_latency_seconds",
+        "Latencia entre el ts del sensor y la recepción en el puente",
+        buckets=(0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30),
+        registry=_REGISTRY,
+    )
+    if Histogram is not None
+    else _NoMetric()
+)
+
+MAX_LATENCY_S = 86400.0
+"""Latencias superiores (1 día) se descartan: casi seguro es un ``ts`` erróneo."""
+
+MAX_CLOCK_SKEW_S = 5.0
+"""Tolerancia a desfase de reloj: un ``ts`` futuro dentro de este margen cuenta como 0 s."""
+
+
+def ingest_latency_s(ts_value, ingested_ms: float) -> Optional[float]:
+    """Calcula la latencia sensor → puente en segundos.
+
+    Acepta ``ts`` como string ISO-8601 (con ``Z``, offset o sin zona; sin zona se
+    asume UTC) o como número epoch (segundos, o milisegundos si es >= 1e11). El
+    ``ts`` del simulador tiene resolución de 1 s, así que la latencia puede
+    aparecer inflada hasta 1 s.
+
+    Args:
+        ts_value: Valor del campo ``ts`` del mensaje.
+        ingested_ms: Instante de recepción en milisegundos epoch.
+
+    Returns:
+        Latencia en segundos (>= 0), o ``None`` si ``ts`` no se puede interpretar,
+        es futuro más allá de ``MAX_CLOCK_SKEW_S`` o supera ``MAX_LATENCY_S``.
+    """
+    try:
+        if isinstance(ts_value, bool):
+            return None
+        if isinstance(ts_value, (int, float)):
+            if not math.isfinite(ts_value):
+                return None
+            ts_s = ts_value / 1000.0 if abs(ts_value) >= 1e11 else float(ts_value)
+        elif isinstance(ts_value, str):
+            dt = datetime.fromisoformat(ts_value.strip().replace("Z", "+00:00"))
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            ts_s = dt.timestamp()
+        else:
+            return None
+        latency = ingested_ms / 1000.0 - ts_s
+    except (ValueError, OverflowError, OSError, TypeError):
+        return None
+    if not math.isfinite(latency) or latency < -MAX_CLOCK_SKEW_S or latency > MAX_LATENCY_S:
+        return None
+    return max(latency, 0.0)
 
 
 def _count_invalid(reason: str) -> None:
@@ -334,6 +394,7 @@ def on_message(client, userdata, msg):
     payload["_mqtt_topic"]   = msg.topic
     payload["_mqtt_qos"]     = msg.qos
     payload["_ingested_at"]  = int(time.time() * 1000)
+    latency = ingest_latency_s(payload.get("ts"), payload["_ingested_at"])
 
     key   = extract_key(payload)
     value = json.dumps(payload, ensure_ascii=False).encode("utf-8")
@@ -348,6 +409,8 @@ def on_message(client, userdata, msg):
         if ok:
             _stats["forwarded"] += 1
             M_FORWARDED.inc()
+            if latency is not None:
+                M_LATENCY.observe(latency)
             log.info("↦ %s | %.2f%s → %s",
                      payload["device_id"], float(payload["temperature"]), payload["unit"], KAFKA_TOPIC)
         else:

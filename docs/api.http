@@ -1,0 +1,116 @@
+# API REST del pipeline (FastAPI) - peticiones de ejemplo para VS Code.
+# Extension: "REST Client" (humao.rest-client). Pulsa "Send Request" sobre cada bloque.
+# Documentacion interactiva alternativa: {{api}}/docs
+#
+# En el Codespace, localhost funciona desde el cliente de VS Code porque el puerto
+# 8000 se reenvia automaticamente (pestana "Puertos"). La API debe estar arrancada
+# (alias `api`).
+@api = http://localhost:8000
+@device = machine-001
+
+### Salud de la API y de InfluxDB (siempre responde 200; influxdb = ok/error)
+GET {{api}}/health
+
+### Metricas en formato Prometheus (texto plano)
+GET {{api}}/metrics
+
+### Ultima lectura de todas las maquinas (ventana 1-60 min)
+GET {{api}}/machines/status?range_minutes=5
+
+### Historial de una maquina (range_minutes 1-1440, limit 1-2000; 404 si no hay datos)
+GET {{api}}/machines/{{device}}?range_minutes=30&limit=100
+
+### Estadisticas agregadas (media, min, max) por maquina
+GET {{api}}/stats?range_minutes=60
+
+### Prediccion de anomalia para una temperatura (503 si el modelo no esta entrenado)
+GET {{api}}/machines/{{device}}/predict?temperature_c=95.5
+
+### Validacion: device_id con comilla (inyeccion Flux) -> 422
+GET {{api}}/machines/machine-001%22/predict?temperature_c=70
+
+### Validacion: range_minutes fuera de rango (max 1440) -> 422
+GET {{api}}/machines/{{device}}?range_minutes=99999
+
+### Estado del modelo de IA (entrenado o no, maquinas con modelo propio)
+GET {{api}}/model/status
+
+### Entrenar los modelos IsolationForest con datos de InfluxDB (422 si hay < 10 muestras)
+POST {{api}}/model/train?range_minutes=120&contamination=0.1
+
+### Prediccion por lotes (1-1000 lecturas)
+POST {{api}}/model/predict_batch
+Content-Type: application/json
+
+{
+  "readings": [
+    {"device_id": "machine-001", "temperature_c": 72.4},
+    {"device_id": "machine-002", "temperature_c": 98.1},
+    {"device_id": "machine-003", "temperature_c": 55.0}
+  ]
+}
+
+### Validacion: device_id con comilla en el lote -> 422
+POST {{api}}/model/predict_batch
+Content-Type: application/json
+
+{
+  "readings": [
+    {"device_id": "machine-001\"", "temperature_c": 72.4}
+  ]
+}
+
+### Validacion: lote vacio -> 422
+POST {{api}}/model/predict_batch
+Content-Type: application/json
+
+{"readings": []}
+
+### Alertas por umbral (avg_temp_c > ALERT_THRESHOLD) en la ventana indicada
+GET {{api}}/alerts?range_minutes=60
+
+### Alertas recibidas de Grafana por webhook (filtro opcional status=firing|resolved)
+GET {{api}}/alerts/notifications?status=firing&limit=20
+
+### Simula el webhook de Grafana (formato Alertmanager).
+# Si ALERT_WEBHOOK_TOKEN esta definido hay que anadir la cabecera
+# "Authorization: Bearer <token>" (si no, 401). Aqui se deja sin token.
+POST {{api}}/alerts/grafana
+Content-Type: application/json
+
+{
+  "status": "firing",
+  "alerts": [
+    {
+      "status": "firing",
+      "labels": {"alertname": "TemperaturaAlta", "device_id": "machine-001"},
+      "annotations": {"summary": "machine-001 supera los 80 C"},
+      "startsAt": "2026-03-10T12:00:00Z",
+      "endsAt": "0001-01-01T00:00:00Z",
+      "valueString": "[ var='A' value=84.2 ]",
+      "fingerprint": "abc123"
+    }
+  ]
+}
+
+### Publica una lectura manual en MQTT (202).
+# OJO: no va firmada con la hash-chain del simulador, asi que Flink la desvia a la
+# DLQ (topic sensors_invalid) y no llega a InfluxDB. Es lo esperado.
+POST {{api}}/machines/publish
+Content-Type: application/json
+
+{
+  "device_id": "machine-001",
+  "temperature": 75.3,
+  "unit": "C"
+}
+
+### Validacion: unidad no valida -> 422
+POST {{api}}/machines/publish
+Content-Type: application/json
+
+{
+  "device_id": "machine-001",
+  "temperature": 75.3,
+  "unit": "X"
+}
