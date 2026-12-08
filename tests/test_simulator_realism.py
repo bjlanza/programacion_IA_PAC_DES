@@ -201,3 +201,38 @@ def test_cadena_de_hashes_sigue_verificando():
             ok, _ = verify_message(msg, prev.get(m, GENESIS_HASH))
             assert ok
             prev[m] = msg["hash"]
+
+
+def test_events_out_no_cambia_lecturas_y_registra_eventos(tmp_path):
+    ruta = tmp_path / "ev.jsonl"
+
+    def correr(events_out):
+        sim.configure(seed=11, anomaly_rate=0.2, events_out=events_out)
+        sim._chain_state.clear()
+        temps = []
+        for i in range(300):
+            temps.append(sim.generate_reading("machine-001", 2.0 * i))
+        return [(r["temperature"], r["hash"]) for r in temps]
+
+    try:
+        sin = correr(None)
+        con = correr(str(ruta))
+    finally:
+        sim.configure(seed=None)   # desactiva los eventos
+    assert sin == con
+    eventos = [json.loads(linea) for linea in ruta.read_text(encoding="utf-8").splitlines()]
+    assert eventos
+    for e in eventos:
+        assert set(e) == {"device_id", "event", "type", "ts", "seed"}
+        assert e["device_id"] == "machine-001" and e["seed"] == 11
+        assert e["event"] in ("episode_start", "episode_end", "state_change", "fault")
+    inicios = [e for e in eventos if e["event"] == "episode_start"]
+    assert inicios and all(e["type"] in sim.EPISODE_KINDS for e in inicios)
+    # cada fin va precedido de un inicio del mismo tipo
+    abierto = None
+    for e in eventos:
+        if e["event"] == "episode_start":
+            abierto = e["type"]
+        elif e["event"] == "episode_end":
+            assert abierto == e["type"]
+            abierto = None

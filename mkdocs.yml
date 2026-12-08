@@ -125,6 +125,7 @@ nav:
       - Exploración de datos: notebooks/01_exploracion_datos.ipynb
       - Análisis de calidad: notebooks/02_analisis_calidad.ipynb
       - Bases de datos y cálculos: notebooks/03_bases_datos_calculos.ipynb
+      - Evaluación de la detección: notebooks/04_evaluacion_deteccion.ipynb
   - Referencia del código:
       - referencia/index.md
       - Ingesta: referencia/ingesta.md

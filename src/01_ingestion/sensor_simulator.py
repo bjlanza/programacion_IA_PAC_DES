@@ -56,11 +56,26 @@ Modelo de señal (realista, reproducible):
 Uso:
   alias ``sim`` (devcontainer: 5 máquinas, fault-rate 0.1) o
   ``python src/01_ingestion/sensor_simulator.py --machines N --interval S --fault-rate F --once --reset-chain --seed N --anomaly-rate R``
-  (todas las opciones son opcionales; ``--anomaly-rate`` por defecto 0.02)
+  (todas las opciones son opcionales; ``--anomaly-rate`` por defecto 0.02;
+  ``--events-out PATH`` o ``-`` para desactivar los eventos de verdad terreno)
 
 Variables de entorno:
   MQTT_HOST (mosquitto), MQTT_PORT (1883), MQTT_TOPIC (sensors/telemetry),
-  SIM_CHAIN_STATE (<raíz del repo>/.state/sim_chain_state.json), SIM_SEED (semilla), LOG_LEVEL (INFO).
+  SIM_CHAIN_STATE (<raíz del repo>/.state/sim_chain_state.json), SIM_SEED (semilla), SIM_EVENTS_OUT (eventos), LOG_LEVEL (INFO).
+
+Eventos de verdad terreno (ground truth):
+  Para poder EVALUAR los detectores (regla de Flink, IsolationForest, CUSUM) el
+  simulador escribe, aparte del MQTT, un fichero JSON Lines con un evento por línea
+  (env SIM_EVENTS_OUT o ``--events-out``; por defecto <raíz del repo>/.state/sim_events.jsonl,
+  que está en .gitignore; ``--events-out -`` lo desactiva):
+    {"device_id": "machine-004", "event": "episode_start", "type": "picos",
+     "ts": "2026-03-10T12:00:00Z", "seed": 42}
+  ``event`` es ``episode_start``, ``episode_end``, ``state_change`` (``type`` =
+  produccion/parada/arranque) o ``fault`` (``type`` = tipo de fallo de mensaje).
+  Se abre en modo añadir (nunca se trunca; borra el fichero a mano para empezar de
+  cero) y crece unos pocos cientos de bytes por episodio (del orden de KB por hora).
+  NUNCA se incluye en el payload MQTT: el esquema y la cadena de hashes no cambian,
+  y escribirlo no consume números aleatorios (la misma semilla da las mismas lecturas).
 
 Persistencia de la cadena:
   El último hash de cada dispositivo se guarda en un JSON (env SIM_CHAIN_STATE,
@@ -140,7 +155,15 @@ CHAIN_STATE_FILE = os.getenv("SIM_CHAIN_STATE") or os.path.normpath(
 )
 """Ruta del JSON donde se persiste el último hash por dispositivo."""
 
+EVENTS_FILE = os.getenv("SIM_EVENTS_OUT") or os.path.normpath(
+    os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".state", "sim_events.jsonl")
+)
+"""Ruta por defecto del JSON Lines con la verdad terreno (episodios, estados y fallos)."""
+
 _running = True
+_events_path: str | None = None
+"""Fichero de eventos activo (None: desactivado; ``configure`` lo establece)."""
+_seed: int | None = None
 _rng = random.Random()
 """Generador aleatorio propio del simulador (señal, fallos y episodios). Ver ``configure``."""
 _anomaly_rate = DEFAULT_ANOMALY_RATE
@@ -353,6 +376,29 @@ class MachineState:
                 + self.amplitude * math.sin(2 * math.pi * t / self.period_s + self.phase))
 
 
+def _emit_event(device_id: str, event: str, kind: str) -> None:
+    """Añade un evento de verdad terreno al JSON Lines (si está activado).
+
+    No usa el generador aleatorio ni toca el payload MQTT. Los errores de
+    escritura solo generan un warning.
+
+    Args:
+        device_id: Máquina afectada.
+        event: ``episode_start``, ``episode_end``, ``state_change`` o ``fault``.
+        kind: Tipo de episodio, de estado o de fallo.
+    """
+    if not _events_path:
+        return
+    rec = {"device_id": device_id, "event": event, "type": kind,
+           "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "seed": _seed}
+    try:
+        os.makedirs(os.path.dirname(os.path.abspath(_events_path)), exist_ok=True)
+        with open(_events_path, "a", encoding="utf-8", newline="\n") as f:
+            f.write(json.dumps(rec) + "\n")
+    except OSError as e:
+        log.warning("No se pudo escribir el evento: %s", e)
+
+
 def _clamp(x: float, lo: float, hi: float) -> float:
     return max(lo, min(hi, x))
 
@@ -372,6 +418,7 @@ def _start_episode(state: MachineState, kind: str, t: float, rng: random.Random)
     else:
         raise ValueError(f"Episodio desconocido: {kind}")
     state.episode = ep
+    _emit_event(state.machine_id, "episode_start", kind)
     log.info("EPISODIO inicio | %s | %s | duración prevista ~%.0fs",
              state.machine_id, kind, ep.duration_s)
 
@@ -382,6 +429,7 @@ def _end_episode(state: MachineState, t: float) -> None:
     log.info("EPISODIO fin    | %s | %s | duración real %.0fs",
              state.machine_id, ep.kind, t - ep.start_t)
     state.episode = None
+    _emit_event(state.machine_id, "episode_end", ep.kind)
 
 
 def force_episode(state: MachineState, kind: str, t: float, rng: random.Random) -> None:
@@ -404,6 +452,7 @@ def force_stop(state: MachineState, t: float, rng: random.Random) -> None:
         _end_episode(state, t)
     state.mode = "parada"
     state.mode_until = t + rng.uniform(*STOP_DURATION_S)
+    _emit_event(state.machine_id, "state_change", "parada")
     log.info("ESTADO %s | parada (hasta t=%.0fs)", state.machine_id, state.mode_until)
 
 
@@ -470,12 +519,14 @@ def step(state: MachineState, t: float, rng: random.Random,
         x = state.thermal_c + 0.3 * state.noise
         if t >= state.mode_until:
             state.mode = "arranque"
+            _emit_event(state.machine_id, "state_change", "arranque")
             log.info("ESTADO %s | arranque", state.machine_id)
     elif state.mode == "arranque":
         state.thermal_c += (target - state.thermal_c) * (1 - math.exp(-dt / TAU_WARM_S))
         x = state.thermal_c + 0.5 * state.noise
         if abs(target - state.thermal_c) < 2.0:
             state.mode = "produccion"
+            _emit_event(state.machine_id, "state_change", "produccion")
             log.info("ESTADO %s | producción", state.machine_id)
     else:
         state.thermal_c = target
@@ -492,16 +543,21 @@ def step(state: MachineState, t: float, rng: random.Random,
     return x
 
 
-def configure(seed: int | None = None, anomaly_rate: float = DEFAULT_ANOMALY_RATE) -> None:
+def configure(seed: int | None = None, anomaly_rate: float = DEFAULT_ANOMALY_RATE,
+              events_out: str | None = None) -> None:
     """Reinicia el generador aleatorio y el estado de las máquinas.
 
     Args:
         seed: Semilla; con el mismo valor la secuencia de temperaturas es idéntica.
             None usa una semilla del sistema.
         anomaly_rate: Probabilidad de episodio por máquina y ronda de referencia.
+        events_out: Ruta del JSON Lines de eventos (verdad terreno); None, "" o
+            "-" lo desactivan.
     """
-    global _rng, _anomaly_rate
+    global _rng, _anomaly_rate, _events_path, _seed
     _rng = random.Random(seed)
+    _seed = seed
+    _events_path = None if events_out in (None, "", "-") else events_out
     _anomaly_rate = anomaly_rate
     _machine_states.clear()
 
@@ -559,6 +615,7 @@ def generate_fault(machine_id: str) -> str:
     fault_type = _rng.choice([
         "bad_json", "missing_field", "extreme_temp", "bad_unit", "broken_chain"
     ])
+    _emit_event(machine_id, "fault", fault_type)
     if fault_type == "bad_json":
         return "{device_id: machine-bad, INVALID..."
     # OJO con la cadena: el bridge rechaza missing_field y bad_unit, así que
@@ -603,7 +660,8 @@ def on_connect(client, userdata, flags, reason_code, properties=None):
 
 
 def run(machines: list[str], interval: float, fault_rate: float, once: bool,
-        seed: int | None = None, anomaly_rate: float = DEFAULT_ANOMALY_RATE):
+        seed: int | None = None, anomaly_rate: float = DEFAULT_ANOMALY_RATE,
+        events_out: str | None = EVENTS_FILE):
     """Bucle principal: publica una lectura (o fallo) por máquina y ronda en MQTT.
 
     Restaura el estado de la cadena desde disco, publica con QoS 1 en
@@ -616,10 +674,11 @@ def run(machines: list[str], interval: float, fault_rate: float, once: bool,
         once: Si es True, hace una sola ronda y termina.
         seed: Semilla del generador aleatorio (None: aleatoria, se muestra en el log).
         anomaly_rate: Probabilidad de episodio de anomalía por máquina y ronda.
+        events_out: JSON Lines de verdad terreno (modo añadir); "-" lo desactiva.
     """
     if seed is None:
         seed = random.SystemRandom().randrange(2**31)
-    configure(seed, anomaly_rate)
+    configure(seed, anomaly_rate, events_out)
     client = mqtt.Client(
         mqtt.CallbackAPIVersion.VERSION2,
         client_id="ilerna-sensor-simulator",
@@ -630,8 +689,8 @@ def run(machines: list[str], interval: float, fault_rate: float, once: bool,
     time.sleep(0.5)
 
     log.info("Simulando %d máquina(s) | intervalo=%.1fs | fault_rate=%.0f%% | anomaly_rate=%.3f "
-             "| seed=%d | hash-chaining=ON",
-             len(machines), interval, fault_rate * 100, anomaly_rate, seed)
+             "| seed=%d | hash-chaining=ON | eventos=%s",
+             len(machines), interval, fault_rate * 100, anomaly_rate, seed, _events_path or "off")
 
     # Continuar la cadena donde se quedó (útil si solo se reinicia el simulador)
     _chain_state.update(load_chain_state())
@@ -682,6 +741,8 @@ if __name__ == "__main__":
                         help="Semilla aleatoria (o env SIM_SEED) para repetir la misma simulación")
     parser.add_argument("--anomaly-rate", type=float, default=DEFAULT_ANOMALY_RATE,
                         help="Probabilidad de episodio de anomalía por máquina y ronda (defecto 0.02)")
+    parser.add_argument("--events-out", default=None,
+                        help="JSON Lines de verdad terreno (env SIM_EVENTS_OUT; defecto .state/sim_events.jsonl; '-' desactiva)")
     args = parser.parse_args()
     if args.seed is None and os.getenv("SIM_SEED"):
         args.seed = int(os.environ["SIM_SEED"])
@@ -692,4 +753,4 @@ if __name__ == "__main__":
 
     n = max(1, min(args.machines, len(MACHINE_PROFILES)))
     run(list(MACHINE_PROFILES.keys())[:n], args.interval, args.fault_rate, args.once,
-        args.seed, args.anomaly_rate)
+        args.seed, args.anomaly_rate, args.events_out or EVENTS_FILE)
