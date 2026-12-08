@@ -7,11 +7,13 @@ proporción hot/cold, una gráfica unificada, estadísticas por fuente/máquina 
 desglose por partición.
 
 Datos: ``datasources.query_history``, ``query_cold_path``, ``query_cold_parquet``
-y ``query_lambda_federated``. El Parquet requiere haber ejecutado el alias ``compact``.
+y ``query_lambda_federated``. El Parquet requiere haber ejecutado el alias ``compact`` o el botón de compactación.
 """
 
+import importlib.util
 import time
 from datetime import date
+from pathlib import Path
 
 import duckdb
 import pandas as pd
@@ -30,6 +32,42 @@ from datasources import (
     run_compaction,
     LAMBDA_ROW_LIMIT,
 )
+
+
+def _load_audit():
+    """Carga ``src/03_storage/quality_audit.py`` por ruta (la carpeta empieza por dígito)."""
+    ruta = Path(__file__).resolve().parents[2] / "03_storage" / "quality_audit.py"
+    spec = importlib.util.spec_from_file_location("quality_audit", ruta)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _render_audit(gap_seconds: int) -> None:
+    """Ejecuta la auditoría en proceso y muestra las cuatro tablas (tolerante a Parquet ausente)."""
+    try:
+        audit = _load_audit()
+        with st.spinner("Auditando el Parquet..."):
+            res = audit.run_audit(audit.source_glob("parquet"), gap_seconds)
+    except duckdb.IOException:
+        st.info("Aún no hay Parquet: compacta primero (botón «Compactar a Parquet ahora» o alias `compact`).")
+        return
+    except Exception as e:
+        st.warning(f"No se pudo auditar el Parquet (¿RustFS arriba y Parquet compactado?): {e}")
+        return
+    titulos = {
+        "huecos": f"Huecos mayores de {gap_seconds} s (top {audit.TOP_N})",
+        "duplicados": "Duplicados residuales",
+        "invalidos": "Temperatura fuera de rango o ts nulo",
+        "resumen": "Resumen por dispositivo",
+    }
+    for clave, titulo in titulos.items():
+        st.markdown(f"**{titulo}**")
+        df = res[clave]
+        if df.empty:
+            st.success("Sin hallazgos.")
+        else:
+            st.dataframe(df, width='stretch', hide_index=True)
 
 
 def render() -> None:
@@ -62,8 +100,9 @@ def render() -> None:
 
     st.caption(
         "NDJSON = ficheros de texto que escribe el streaming (un fichero por minuto). "
-        "Parquet = capa batch: columnar, comprimido y tipado; se genera con el alias `compact`, "
-        "así que está vacío hasta ejecutarlo."
+        "Parquet = capa batch: columnar, comprimido y tipado; se genera con el alias `compact` o con el "
+        "botón de abajo, así que está vacío hasta ejecutarlo. InfluxDB conserva solo los últimos días "
+        "(INFLUX_RETENTION, 7d por defecto): el histórico largo vive en RustFS."
     )
 
     with st.expander("📦 Compactar a Parquet ahora", expanded=False):
@@ -89,6 +128,18 @@ def render() -> None:
             else:
                 st.error(f"La compactación terminó con error (código {rc}).")
 
+    with st.expander("Auditoría de calidad del Parquet", expanded=False):
+        st.caption("Huecos, duplicados residuales, temperaturas fuera de rango y cobertura por dispositivo "
+                   "(`quality_audit.py`, DuckDB sobre el Parquet de RustFS).")
+        a1, a2 = st.columns(2)
+        with a1:
+            gap_s = st.number_input("Umbral de hueco (s)", min_value=1, max_value=86400, value=120,
+                                    step=10, key="audit_gap")
+        with a2:
+            run_audit_btn = st.button("Ejecutar auditoría", key="audit_run")
+        if run_audit_btn:
+            _render_audit(int(gap_s))
+
     if run_lambda:
         with st.spinner("Consultando InfluxDB (hot path)..."):
             hot_df = query_history(hist_range_l)
@@ -102,8 +153,8 @@ def render() -> None:
             # Resultado cacheado (ttl 120 s): el tiempo mide la lectura real solo en la primera llamada
             st.caption(f"Lectura cold path ({formato}): {ms_sel:,.0f} ms")
         if formato == "Parquet" and cold_df.empty:
-            st.info("No hay Parquet en RustFS todavía. Ejecuta `compact` en la terminal "
-                    "(compacta NDJSON → Parquet) y vuelve a lanzar la query.")
+            st.info("No hay Parquet en RustFS todavía. Pulsa «Compactar a Parquet ahora» (arriba) o "
+                    "ejecuta `compact` en la terminal (compacta NDJSON → Parquet) y vuelve a lanzar la query.")
 
         hot_count  = len(hot_df)  if not hot_df.empty  else 0
         cold_count = len(cold_df) if not cold_df.empty else 0
