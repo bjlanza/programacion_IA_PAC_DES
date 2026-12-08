@@ -257,7 +257,7 @@ def test_rustfs():
                 print(f"    (hay {len(objs)} objeto(s) en el bucket, ninguno .json aún)")
 
     except ImportError:
-        fail("RustFS", "boto3 no instalado — pip install boto3")
+        fail("RustFS", "boto3 no instalado — uv add boto3")
     except Exception as e:
         fail("RustFS", str(e))
 

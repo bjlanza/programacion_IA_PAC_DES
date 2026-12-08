@@ -7,7 +7,7 @@ Servicios probados:
 Uso:
   python tests/test_flow.py
 
-Dependencias (todas ya en config/requirements.txt):
+Dependencias (todas ya en pyproject.toml):
   paho-mqtt, confluent-kafka, influxdb-client, boto3
 """
 
@@ -91,7 +91,7 @@ def test_mqtt() -> None:
         else:
             fail("MQTT publish/subscribe", f"mensaje no recibido (recibidos: {received})")
     except ImportError:
-        fail("MQTT", "paho-mqtt no instalado — pip install paho-mqtt")
+        fail("MQTT", "paho-mqtt no instalado — uv add paho-mqtt")
     except Exception as e:
         fail("MQTT", str(e))
 
@@ -158,7 +158,7 @@ def test_redpanda() -> None:
             fail("Redpanda consume", f"test_id={test_id} no encontrado en 8s")
 
     except ImportError:
-        fail("Redpanda", "confluent-kafka no instalado — pip install confluent-kafka")
+        fail("Redpanda", "confluent-kafka no instalado — uv add confluent-kafka")
     except Exception as e:
         fail("Redpanda", str(e))
 
@@ -197,7 +197,7 @@ def test_influxdb() -> None:
 
         client.close()
     except ImportError:
-        fail("InfluxDB", "influxdb-client no instalado — pip install influxdb-client")
+        fail("InfluxDB", "influxdb-client no instalado — uv add influxdb-client")
     except Exception as e:
         fail("InfluxDB", str(e))
 
@@ -244,7 +244,7 @@ def test_rustfs() -> None:
         client.delete_object(Bucket=S3_BUCKET, Key=obj_name)
 
     except ImportError:
-        fail("RustFS", "boto3 no instalado — pip install boto3")
+        fail("RustFS", "boto3 no instalado — uv add boto3")
     except Exception as e:
         fail("RustFS", str(e))
 

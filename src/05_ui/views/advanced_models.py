@@ -137,8 +137,8 @@ def render() -> None:
 
             except ImportError:
                 st.error(
-                    "Prophet no está instalado. Ejecuta: `pip install prophet`\n\n"
-                    "En el devcontainer: `pip install prophet` en el terminal."
+                    "Prophet no está instalado. Ejecuta: `uv add prophet`\n\n"
+                    "En el devcontainer: `uv add prophet` en el terminal."
                 )
             except Exception as e:
                 st.error(f"Error en Prophet: {e}")

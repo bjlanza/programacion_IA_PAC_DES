@@ -11,6 +11,14 @@
 # Uso:  bash .devcontainer/s3web.sh [start|stop|status]     (por defecto: start)
 # Web:  puerto 19002 (pestaña Ports de Codespaces) — solo lectura (ALLOW_DELETE=false)
 #       Comparte la red del devcontainer: no publica puertos en el host.
+# ── Entorno Python (uv): usa el venv del proyecto aunque el PATH no lo incluya ──
+# En el devcontainer remoteEnv ya lo añade al PATH; esto cubre shells sin ese entorno.
+_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+if [[ -x "${_ROOT}/.venv/bin/python" ]]; then
+  export VIRTUAL_ENV="${_ROOT}/.venv"
+  case ":${PATH}:" in *":${_ROOT}/.venv/bin:"*) ;; *) export PATH="${_ROOT}/.venv/bin:${PATH}" ;; esac
+fi
+
 
 IMAGE="cloudlena/s3manager:v0.13.0"
 NAME="s3web"

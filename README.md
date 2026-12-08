@@ -155,7 +155,7 @@ Sistema de telemetría IoT con procesamiento en tiempo real para monitorización
 │
 ├── config/
 │   ├── mosquitto.conf                  # Broker MQTT: puerto 1883, acceso anónimo
-│   ├── requirements.txt                # Dependencias Python del workspace
+│   ├── requirements.txt                # GENERADO desde pyproject.toml/uv.lock (solo compatibilidad)
 │   └── grafana/
 │       └── provisioning/
 │           ├── datasources/
@@ -192,6 +192,20 @@ Sistema de telemetría IoT con procesamiento en tiempo real para monitorización
 El entorno arranca automáticamente. `start.sh` levanta todos los contenedores Docker (incluido **Mosquitto**) y espera a que estén healthy. Puede tardar 2-3 minutos.
 
 FastAPI y Streamlit **no** arrancan solos: se lanzan con los alias `api` y `ui` (paso 3).
+
+### Entorno Python con uv
+
+Las dependencias Python viven en `pyproject.toml` y sus versiones exactas en `uv.lock`
+(`config/requirements.txt` es solo un archivo generado por compatibilidad). El entorno es
+`.venv/`, se crea solo al construir el Codespace y **ya está en el `PATH`**: sigues usando
+`python`, `streamlit`, `jupyter`, `pytest` y todos los alias igual que siempre, sin `uv run`.
+
+```bash
+uv sync              # reinstala/actualiza el entorno según uv.lock
+uv add paquete       # añade una dependencia nueva (actualiza pyproject.toml y uv.lock)
+```
+
+Si cambias de versión del contenedor, usa *Rebuild Container* para recrear el entorno.
 
 ### 2. Inicializar el pipeline (una vez por Codespace)
 

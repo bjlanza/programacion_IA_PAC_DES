@@ -6,8 +6,12 @@ RUN apt-get update -qq \
     && ln -sf "$(which python3)" /usr/local/bin/python \
     && apt-get clean && rm -rf /var/lib/apt/lists/*
 
+# uv acelera la instalacion de PyFlink (este contenedor no forma parte del proyecto uv)
+COPY --from=ghcr.io/astral-sh/uv:0.13.13 /uv /usr/local/bin/uv
+
 # Dependencias Python requeridas por PyFlink
-RUN pip3 install --no-cache-dir apache-flink==1.18.0
+# --break-system-packages: inocuo y necesario si la imagen base marca el Python como "externally managed" (PEP 668)
+RUN uv pip install --system --no-cache --break-system-packages apache-flink==1.18.0
 
 # Kafka SQL Connector (para topics sensors_raw, sensors_clean, etc.)
 RUN curl -fsSL \

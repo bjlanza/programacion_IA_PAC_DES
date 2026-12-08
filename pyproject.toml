@@ -1,0 +1,58 @@
+[project]
+name = "ilerna-iot-pipeline"
+version = "0.1.0"
+description = "Pipeline IoT de datos industriales (MQTT, Redpanda, Flink, RustFS, InfluxDB) para el PAC DES de Ilerna"
+# El contenedor workspace usa Python 3.11 (mcr.microsoft.com/devcontainers/python:3.11).
+# Se admite hasta 3.12 para poder ejecutar los tests también en un equipo local.
+requires-python = ">=3.11,<3.13"
+dependencies = [
+    # --- API y Web ---
+    "fastapi",
+    "uvicorn",
+    "python-multipart",
+    "streamlit",
+
+    # --- Ciencia de Datos e IA ---
+    "pandas",
+    "numpy>=1.24.3",
+    "scikit-learn",
+    "duckdb",
+    "pyarrow",
+    "matplotlib",
+    "plotly",
+    "prophet",
+    "xgboost",
+    "ruptures",
+
+    # --- Notebooks ---
+    "jupyterlab",
+    "notebook",
+    "ipykernel",
+
+    # --- Mensajería e IoT ---
+    "paho-mqtt",
+    "confluent-kafka",
+
+    # --- Almacenamiento ---
+    "influxdb-client",
+    "boto3",
+
+    # --- Utilidades ---
+    "watchdog",
+    "python-dotenv",
+]
+
+# NOTA: apache-flink NO se instala aquí.
+# Los jobs se envían al cluster Flink (jobmanager) via REST API o flink run.
+# El contenedor flink ya tiene PyFlink incluido.
+
+[dependency-groups]
+# El grupo "dev" se instala por defecto con `uv sync`.
+dev = [
+    "pytest",
+    "pyflakes",
+]
+
+[tool.uv]
+# No es un paquete instalable: solo gestiona el entorno (.venv) del workspace.
+package = false

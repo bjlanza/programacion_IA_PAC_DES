@@ -2,6 +2,14 @@
 # init_pipeline.sh — Inicializa topics Kafka, bucket RustFS, jobs Flink y aliases
 # Ejecutar manualmente tras confirmar que la infraestructura está healthy:
 #   source .devcontainer/init_pipeline.sh
+# ── Entorno Python (uv): usa el venv del proyecto aunque el PATH no lo incluya ──
+# En el devcontainer remoteEnv ya lo añade al PATH; esto cubre shells sin ese entorno.
+_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+if [[ -x "${_ROOT}/.venv/bin/python" ]]; then
+  export VIRTUAL_ENV="${_ROOT}/.venv"
+  case ":${PATH}:" in *":${_ROOT}/.venv/bin:"*) ;; *) export PATH="${_ROOT}/.venv/bin:${PATH}" ;; esac
+fi
+
 
 GREEN="\033[0;32m"
 YELLOW="\033[1;33m"

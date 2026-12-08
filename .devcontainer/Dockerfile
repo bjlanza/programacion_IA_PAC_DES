@@ -2,6 +2,9 @@ FROM mcr.microsoft.com/devcontainers/python:3.11
 
 ENV DOCKER_API_VERSION=1.43
 
+# uv (gestor de entorno Python del proyecto), binario oficial fijado a una version
+COPY --from=ghcr.io/astral-sh/uv:0.13.13 /uv /uvx /usr/local/bin/
+
 RUN apt-get update \
     && apt-get install -y ca-certificates curl \
     && install -m 0755 -d /etc/apt/keyrings \

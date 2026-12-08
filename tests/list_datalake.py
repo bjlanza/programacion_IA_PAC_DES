@@ -51,7 +51,7 @@ def main() -> int:
         from botocore.config import Config
         from botocore.exceptions import ClientError
     except ImportError:
-        print("Falta el cliente S3: pip install boto3")
+        print("Falta el cliente S3: uv add boto3")
         return 1
 
     client = boto3.client(

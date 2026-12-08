@@ -1,6 +1,14 @@
 #!/usr/bin/env bash
 # verify_pipeline.sh — Verificación rápida del estado del pipeline
 # Uso: bash tests/verify_pipeline.sh
+# ── Entorno Python (uv): usa el venv del proyecto aunque el PATH no lo incluya ──
+# En el devcontainer remoteEnv ya lo añade al PATH; esto cubre shells sin ese entorno.
+_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+if [[ -x "${_ROOT}/.venv/bin/python" ]]; then
+  export VIRTUAL_ENV="${_ROOT}/.venv"
+  case ":${PATH}:" in *":${_ROOT}/.venv/bin:"*) ;; *) export PATH="${_ROOT}/.venv/bin:${PATH}" ;; esac
+fi
+
 
 GREEN="\033[0;32m"
 RED="\033[0;31m"
