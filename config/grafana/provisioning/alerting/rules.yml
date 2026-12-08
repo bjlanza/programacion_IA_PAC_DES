@@ -110,3 +110,55 @@ groups:
                 - evaluator:
                     type: lt
                     params: [1]
+
+      - uid: maquina-sin-datos-heartbeat
+        title: Máquina sin datos (heartbeat)
+        condition: C
+        for: 30s
+        noDataState: OK
+        execErrState: Error
+        isPaused: false
+        labels:
+          severity: warning
+        annotations:
+          summary: "Máquina {{ $$labels.device_id }} sin datos"
+          description: >-
+            La máquina {{ $$labels.device_id }} no envía datos
+            según el job de heartbeat de Flink (machine_heartbeat, offline=1). Revisar el
+            simulador o el sensor.
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: influxdb
+            model:
+              refId: A
+              intervalMs: 1000
+              maxDataPoints: 43200
+              query: |
+                from(bucket: "sensores")
+                  |> range(start: -10m)
+                  |> filter(fn: (r) => r._measurement == "machine_heartbeat")
+                  |> filter(fn: (r) => r._field == "offline")
+                  |> group(columns: ["device_id"])
+                  |> last()
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              expression: A
+              reducer: last
+              settings:
+                mode: dropNN
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0]

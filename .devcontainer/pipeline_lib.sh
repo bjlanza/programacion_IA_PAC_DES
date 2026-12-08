@@ -33,6 +33,7 @@ PL_JOBS=(
   "normalization|flink_normalization_job.py|sensor-normalization-dlq"
   "hash_verifier|flink_hash_verifier_job.py|sensor-hash-chain-verifier"
   "analytics|flink_analytics_job.py|sensor-analytics-tumble-1min"
+  "heartbeat|flink_heartbeat_job.py|sensor-heartbeat-detector"
 )
 
 # Procesos Python en background que gestionamos: "nombre|log|comando" (se ejecutan desde PL_ROOT)
@@ -299,7 +300,7 @@ pl_is_initialized() { [[ -f "${PL_MARKER}" ]]; }
 pl_mark_initialized() { pl_state_init; date -u +%Y-%m-%dT%H:%M:%SZ > "${PL_MARKER}"; }
 pl_reset_chain() { rm -f "${PL_CHAIN_FILE}"; }
 
-# DESTRUCTIVO: cancela jobs, borra los checkpoints de los 3 jobs, la cadena y el marcador,
+# DESTRUCTIVO: cancela jobs, borra los checkpoints de todos los jobs, la cadena y el marcador,
 # y detiene los procesos registrados. Los topics los recrea init_pipeline.sh después.
 pl_wipe_state() {
   local entry key

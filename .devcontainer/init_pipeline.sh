@@ -4,8 +4,8 @@
 #
 # Qué hace: (1) recrea los topics Kafka de Redpanda, (2) crea el bucket de RustFS y
 #           purga datos con esquema antiguo, y aplica INFLUX_RETENTION al bucket de InfluxDB, (3) cancela los jobs Flink anteriores, borra
-#           sus checkpoints y lanza los 3 jobs nuevos (normalización, hash-chain,
-#           analítica) con su directorio de checkpoints, (4) arranca el writer
+#           sus checkpoints y lanza los 4 jobs nuevos (normalización, hash-chain,
+#           analítica, heartbeat) con su directorio de checkpoints, (4) arranca el writer
 #           (cold path), (5) escribe .state/pipeline_inicializado, instala opcionalmente el
 #           AWS CLI (setup_s3_cli.sh) y define los aliases (sim, sim-demo, ui, pipeline-resume, ...).
 #           Si el pipeline YA estaba inicializado NO purga nada por sorpresa: pregunta si se
@@ -301,7 +301,7 @@ alias aliases='echo "
     flink-jobs           Jobs activos con nombre y estado (flink-jobs --all: todos)
     flink-status         Resumen de jobs + TaskManagers y slots
     flink-logs           Últimas 20 líneas del log de cada job
-    flink-restart        Cancela y relanza los 3 jobs restaurando su último checkpoint
+    flink-restart        Cancela y relanza los 4 jobs restaurando su último checkpoint
     flink-run            flink run dentro del jobmanager
     flink-tm-health      Restarts, OOM y recursos del TaskManager
 
