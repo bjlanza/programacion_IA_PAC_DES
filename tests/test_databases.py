@@ -50,17 +50,20 @@ NC     = "\033[0m"
 
 
 def ok(name, detail=""):
-    global PASS; PASS += 1
+    global PASS
+    PASS += 1
     print(f"  {GREEN}✅ {name}{NC}" + (f" — {detail}" if detail else ""))
 
 
 def fail(name, detail=""):
-    global FAIL; FAIL += 1
+    global FAIL
+    FAIL += 1
     print(f"  {RED}❌ {name}{NC}" + (f" — {detail}" if detail else ""))
 
 
 def warn(name, detail=""):
-    global WARN; WARN += 1
+    global WARN
+    WARN += 1
     print(f"  {YELLOW}⚠️  {name}{NC}" + (f" — {detail}" if detail else ""))
 
 

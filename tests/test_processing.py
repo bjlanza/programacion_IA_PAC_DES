@@ -12,8 +12,6 @@ Ejecución (sin Docker ni servicios externos):
 """
 import sys
 import os
-import hashlib
-import json
 
 import pytest
 
@@ -23,7 +21,6 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")
 from src.processing.transformations import to_celsius, normalize_record, normalize_batch
 from src.processing.validators import (
     validate_raw_message, validate_clean_message, filter_valid,
-    VALID_UNITS, TEMP_LIMITS, REQUIRED_FIELDS_RAW,
 )
 from src.processing.hash_chain import (
     compute_hash, verify_message, verify_chain, chain_integrity_report,

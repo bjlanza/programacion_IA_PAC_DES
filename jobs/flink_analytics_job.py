@@ -193,7 +193,7 @@ def main():
     """)
 
     # ── Ventana Tumble de 1 minuto por dispositivo ────────────
-    result_table = t_env.sql_query(f"""
+    result_table = t_env.sql_query("""
     SELECT
         device_id,
         TUMBLE_START(event_time, INTERVAL '1' MINUTE)   AS window_start,

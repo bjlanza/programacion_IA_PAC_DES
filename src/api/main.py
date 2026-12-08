@@ -46,6 +46,7 @@ from typing import Optional
 
 import paho.mqtt.client as mqtt
 from fastapi import FastAPI, Header, HTTPException, Path, Query, Request, Response
+from fastapi.responses import HTMLResponse
 from fastapi.middleware.cors import CORSMiddleware
 from influxdb_client import InfluxDBClient
 from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_latest
@@ -159,8 +160,6 @@ def metrics():
     """
     return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
 
-
-from fastapi.responses import HTMLResponse
 
 @app.get("/", response_class=HTMLResponse, include_in_schema=False)
 def root():
