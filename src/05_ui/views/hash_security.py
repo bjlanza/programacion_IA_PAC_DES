@@ -77,7 +77,7 @@ def render() -> None:
                 y="motivo",
                 orientation="h",
                 title="Motivos de rechazo en DLQ",
-                template="plotly_dark",
+                template="plotly_white",
                 color="count",
                 color_continuous_scale="Reds",
             )
@@ -91,7 +91,7 @@ def render() -> None:
             x="device_id",
             y="rechazados",
             title="Mensajes rechazados por máquina",
-            template="plotly_dark",
+            template="plotly_white",
             color="rechazados",
             color_continuous_scale="OrRd",
         )

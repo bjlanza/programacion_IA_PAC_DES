@@ -170,7 +170,7 @@ def render() -> None:
                     size="failure_prob",
                     color_continuous_scale="RdYlGn_r",
                     title="Probabilidad de fallo por lectura (IsolationForest)",
-                    template="plotly_dark",
+                    template="plotly_white",
                 )
                 fig.add_hline(y=ALERT_THRESHOLD, line_dash="dash", line_color="orange")
                 fig.update_layout(
@@ -197,7 +197,7 @@ def render() -> None:
                     barmode="overlay",
                     title="Distribución de anomaly_score por máquina (valores más negativos = más anómalo)",
                     xaxis_title="Anomaly Score", yaxis_title="Frecuencia",
-                    height=300, template="plotly_dark",
+                    height=300, template="plotly_white",
                 )
                 st.plotly_chart(fig_hist, width='stretch')
 

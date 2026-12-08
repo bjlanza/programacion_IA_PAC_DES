@@ -33,7 +33,7 @@ def render() -> None:
             color="device_id",
             size="avg_temp_c",
             title="Eventos de alerta por máquina",
-            template="plotly_dark",
+            template="plotly_white",
         )
         fig.add_hline(y=ALERT_THRESHOLD, line_dash="dash", line_color="orange")
         st.plotly_chart(fig, width='stretch')
@@ -51,7 +51,7 @@ def render() -> None:
             title="Intervalos de alerta (cada barra = 1 ventana de 1 min)",
             labels={"avg_temp_c": "°C"},
         )
-        fig_gantt.update_layout(height=250, template="plotly_dark")
+        fig_gantt.update_layout(height=250, template="plotly_white")
         st.plotly_chart(fig_gantt, width='stretch')
 
         # ── Alertas por hora del día ──────────────────────────
@@ -66,7 +66,7 @@ def render() -> None:
             barmode="stack",
             title="Distribución de alertas por hora del día (UTC)",
             labels={"hora": "Hora (UTC)", "alertas": "Nº alertas"},
-            template="plotly_dark",
+            template="plotly_white",
         )
         fig_hour.update_xaxes(tickmode="linear", dtick=1)
         fig_hour.update_layout(height=300)

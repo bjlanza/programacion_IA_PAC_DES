@@ -33,6 +33,7 @@ import streamlit as st
 
 from datasources import check_services
 from settings import ALERT_THRESHOLD, INFLUX_URL, REFRESH_SEC
+from style import FAVICON, aplicar_estilo, pie_ilerna
 from views import (
     advanced_models,
     ai_anomalies,
@@ -48,9 +49,10 @@ from views import (
 # ── Página ────────────────────────────────────────────────────
 st.set_page_config(
     page_title="ILERNA Smart-Industry",
-    page_icon="🏭",
+    page_icon=str(FAVICON),
     layout="wide",
 )
+aplicar_estilo()
 st.title("🏭 ILERNA Smart-Industry — Monitor de Temperatura")
 
 # ── Auto-refresco por fragmentos ──────────────────────────────
@@ -117,3 +119,5 @@ with tab_advanced:
     advanced_models.render()
 with tab_help:
     ayuda.render()
+
+pie_ilerna()

@@ -89,7 +89,7 @@ def render() -> None:
         fig.update_layout(
             title=f"Temperatura media por minuto — últimos {hist_range} min",
             xaxis_title="Tiempo", yaxis_title="Temperatura media (°C)",
-            height=420, template="plotly_dark",
+            height=420, template="plotly_white",
         )
         st.plotly_chart(fig, width='stretch')
 
@@ -111,7 +111,7 @@ def render() -> None:
                 fig_cmp.add_hline(y=ALERT_THRESHOLD, line_dash="dash", line_color="red")
                 fig_cmp.update_layout(
                     title=f"Comparativa {dev_a} vs {dev_b}",
-                    height=300, template="plotly_dark",
+                    height=300, template="plotly_white",
                     xaxis_title="Tiempo", yaxis_title="°C",
                 )
                 st.plotly_chart(fig_cmp, width='stretch')

@@ -75,7 +75,7 @@ def render() -> None:
                 textposition="inside",
             ))
             fig_prop.update_layout(
-                height=80, showlegend=False, template="plotly_dark",
+                height=80, showlegend=False, template="plotly_white",
                 margin=dict(l=0, r=0, t=0, b=0),
                 xaxis=dict(showticklabels=False),
             )
@@ -122,7 +122,7 @@ def render() -> None:
                 symbol="source",
                 title="Vista unificada Lambda: Hot (InfluxDB) + Cold (RustFS NDJSON)",
                 labels={"ts_dt": "Tiempo", "value": "Temperatura media (°C)", "trace_key": "Fuente, device_id"},
-                template="plotly_dark",
+                template="plotly_white",
                 color_discrete_map=_color_map,
                 symbol_map={
                     "InfluxDB (hot)": "circle",
@@ -176,7 +176,7 @@ def render() -> None:
                     x="particion",
                     y="registros",
                     title="Registros NDJSON por partición hora (RustFS cold path)",
-                    template="plotly_dark",
+                    template="plotly_white",
                     color="registros",
                     color_continuous_scale="Blues",
                 )

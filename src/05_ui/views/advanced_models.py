@@ -106,7 +106,7 @@ def render() -> None:
                     xaxis_title="Tiempo",
                     yaxis_title="Temperatura (°C)",
                     height=420,
-                    template="plotly_dark",
+                    template="plotly_white",
                 )
                 st.plotly_chart(fig_prop, width='stretch')
 
@@ -236,7 +236,7 @@ def render() -> None:
                         title="Importancia de features — RandomForest",
                         xaxis_title="Importancia relativa",
                         height=300,
-                        template="plotly_dark",
+                        template="plotly_white",
                     )
                     st.plotly_chart(fig_imp, width='stretch')
 
@@ -251,7 +251,7 @@ def render() -> None:
                         text_auto=True,
                         title="Matriz de confusión (test set)",
                     )
-                    fig_cm.update_layout(height=300, template="plotly_dark")
+                    fig_cm.update_layout(height=300, template="plotly_white")
                     st.plotly_chart(fig_cm, width='stretch')
 
                     # Probabilidad predicha en el tiempo para una máquina
@@ -282,7 +282,7 @@ def render() -> None:
                                 range=[0, 1],
                             ),
                             height=350,
-                            template="plotly_dark",
+                            template="plotly_white",
                         )
                         st.plotly_chart(fig_prob, width='stretch')
 
@@ -366,7 +366,7 @@ def render() -> None:
                     xaxis_title="Tiempo",
                     yaxis_title="Temperatura (°C)",
                     height=380,
-                    template="plotly_dark",
+                    template="plotly_white",
                 )
                 st.plotly_chart(fig_cusum, width='stretch')
 
@@ -457,7 +457,7 @@ def render() -> None:
                         "cluster":    "Cluster",
                         "alert_rate": "Tasa alertas",
                     },
-                    template="plotly_dark",
+                    template="plotly_white",
                     color_discrete_sequence=px.colors.qualitative.Set1,
                 )
                 fig_km1.add_vline(
@@ -481,7 +481,7 @@ def render() -> None:
                         "alert_rate": "Tasa de alertas",
                         "cluster":    "Cluster",
                     },
-                    template="plotly_dark",
+                    template="plotly_white",
                     color_discrete_sequence=px.colors.qualitative.Set1,
                 )
                 fig_km2.update_traces(textposition="top center")

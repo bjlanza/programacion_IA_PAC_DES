@@ -1,0 +1,7 @@
+# Streamlit se ejecuta desde la raiz del repo (alias `ui`), por eso va aqui.
+[theme]
+primaryColor = "#49B9CE"
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#f5f5f5"
+textColor = "#333333"
+font = "sans serif"

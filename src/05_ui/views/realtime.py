@@ -71,7 +71,7 @@ def render(range_min) -> None:
         fig.update_layout(
             grid={"rows": 1, "columns": len(rows_list)},
             height=280,
-            template="plotly_dark",
+            template="plotly_white",
         )
         st.plotly_chart(fig, width='stretch')
 
@@ -93,7 +93,7 @@ def render(range_min) -> None:
                         ))
                         fig_sp.update_layout(
                             height=80, margin=dict(l=0, r=0, t=0, b=0),
-                            showlegend=False, template="plotly_dark",
+                            showlegend=False, template="plotly_white",
                             xaxis=dict(visible=False), yaxis=dict(visible=False),
                         )
                         st.plotly_chart(fig_sp, width='stretch')
