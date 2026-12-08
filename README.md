@@ -460,6 +460,50 @@ Desde la pestaña **Ports** de Codespaces:
 | Consola S3 (RustFS) | 19001 | Consola RustFS (el login puede fallar en Codespaces) |
 | S3 Web (s3manager)  | 19002 | Navegar el bucket `datalake` (solo lectura) |
 
+Enlaces directos (en el Codespace, sustituye `http://localhost:<puerto>` por la URL reenviada
+`https://<CODESPACE_NAME>-<puerto>.app.github.dev`; los puertos son *Private*, así que solo funcionan para el
+propietario con la sesión de GitHub iniciada. También los tienes en la pestaña **Ports** de VS Code y en la
+pestaña **Ayuda** del dashboard):
+
+| Web | Enlace | Se arranca con |
+|-----|--------|----------------|
+| Streamlit | <http://localhost:8501> | `ui` |
+| FastAPI (Swagger) | <http://localhost:8000/docs> | `api` |
+| JupyterLab | <http://localhost:8888> | `nb` |
+| Documentación MkDocs | <http://localhost:8001> | `docs` |
+| Grafana | <http://localhost:13000> | — |
+| Flink Web UI | <http://localhost:18081> | — |
+| Redpanda Console | <http://localhost:18080> | — |
+| InfluxDB UI | <http://localhost:18086> | — |
+| Consola RustFS | <http://localhost:19001> | — |
+| Cliente web S3 | <http://localhost:19002> | `s3-web` |
+| Prometheus | <http://localhost:19090/targets> | — |
+
+Credenciales de administrador: variables `GRAFANA_ADMIN_USER` / `GRAFANA_ADMIN_PASSWORD`,
+`INFLUX_ADMIN_PASSWORD` y `S3_ACCESS_KEY` / `S3_SECRET_KEY` en `.devcontainer/.env`.
+
+#### Documentación oficial de las tecnologías
+
+| Tecnología | Documentación |
+|------------|---------------|
+| Eclipse Mosquitto / MQTT | <https://mosquitto.org/documentation/> |
+| Redpanda | <https://docs.redpanda.com/> |
+| Apache Kafka | <https://kafka.apache.org/documentation/> |
+| Apache Flink 1.18 | <https://nightlies.apache.org/flink/flink-docs-release-1.18/> |
+| PyFlink 1.18 | <https://nightlies.apache.org/flink/flink-docs-release-1.18/docs/dev/python/overview/> |
+| InfluxDB 2.x | <https://docs.influxdata.com/influxdb/v2/> |
+| Grafana | <https://grafana.com/docs/grafana/latest/> |
+| Prometheus | <https://prometheus.io/docs/> |
+| DuckDB | <https://duckdb.org/docs/> |
+| RustFS | <https://docs.rustfs.com/> |
+| boto3 (S3) | <https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/s3.html> |
+| Streamlit | <https://docs.streamlit.io/> |
+| FastAPI | <https://fastapi.tiangolo.com/> |
+| JupyterLab | <https://jupyterlab.readthedocs.io/> |
+| MkDocs Material | <https://squidfunk.github.io/mkdocs-material/> |
+| uv | <https://docs.astral.sh/uv/> |
+| Docker Compose | <https://docs.docker.com/compose/> |
+
 ### 7. JupyterLab (análisis ad-hoc)
 
 ```bash

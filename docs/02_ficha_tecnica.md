@@ -28,6 +28,27 @@
 | IDE           | `jupyterlab`        | Jupyter                 | **8888**      | 8888           | Notebooks para exploración de datos y prototipado de IA.      |
 | Documentación | `mkdocs` (alias `docs`) | MkDocs Material     | **8001**       | 8001           | Esta documentación en local con recarga automática (`mkdocs serve -a 0.0.0.0:8001`). **No es un contenedor**: es un proceso del workspace que se lanza con el alias `docs`, igual que `api`, `ui` y `nb`. |
 
+### Webs del proyecto
+
+Enlaces locales (en el Codespace se usa la URL reenviada del puerto; son *Private*, solo para el propietario con
+sesión de GitHub; también en la pestaña **Ports** de VS Code y en la pestaña **Ayuda** del dashboard).
+
+| Web | Enlace | Alias |
+|-----|--------|-------|
+| Streamlit | <http://localhost:8501> | `ui` |
+| FastAPI (Swagger) | <http://localhost:8000/docs> | `api` |
+| JupyterLab | <http://localhost:8888> | `nb` |
+| MkDocs | <http://localhost:8001> | `docs` |
+| Grafana | <http://localhost:13000> | — |
+| Flink Web UI | <http://localhost:18081> | — |
+| Redpanda Console | <http://localhost:18080> | — |
+| InfluxDB UI | <http://localhost:18086> | — |
+| Consola RustFS | <http://localhost:19001> | — |
+| Cliente web S3 | <http://localhost:19002> | `s3-web` |
+| Prometheus | <http://localhost:19090/targets> | — |
+
+Documentación oficial: [Eclipse Mosquitto / MQTT](https://mosquitto.org/documentation/), [Redpanda](https://docs.redpanda.com/), [Apache Kafka](https://kafka.apache.org/documentation/), [Apache Flink 1.18](https://nightlies.apache.org/flink/flink-docs-release-1.18/), [PyFlink 1.18](https://nightlies.apache.org/flink/flink-docs-release-1.18/docs/dev/python/overview/), [InfluxDB 2.x](https://docs.influxdata.com/influxdb/v2/), [Grafana](https://grafana.com/docs/grafana/latest/), [Prometheus](https://prometheus.io/docs/), [DuckDB](https://duckdb.org/docs/), [RustFS](https://docs.rustfs.com/), [boto3 (S3)](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/s3.html), [Streamlit](https://docs.streamlit.io/), [FastAPI](https://fastapi.tiangolo.com/), [JupyterLab](https://jupyterlab.readthedocs.io/), [MkDocs Material](https://squidfunk.github.io/mkdocs-material/), [uv](https://docs.astral.sh/uv/), [Docker Compose](https://docs.docker.com/compose/).
+
 ---
 
 ## Topics Kafka (Redpanda)

@@ -5,6 +5,8 @@ estático: descripción de las pestañas, diagrama de arquitectura, endpoints de
 API, comandos de arranque y la configuración activa (valores de settings.py).
 """
 
+import os
+
 import pandas as pd
 import requests
 import streamlit as st
@@ -21,6 +23,66 @@ from settings import (
     FLINK_URL,
     KAFKA_BROKER,
 )
+
+
+# (nombre, para qué sirve, puerto, ruta, alias que lo arranca o "—", credenciales)
+WEBS_CODESPACE = [
+    ("Dashboard Streamlit", "Este dashboard", 8501, "", "`ui`", "—"),
+    ("API FastAPI (/docs)", "API REST e interfaz interactiva (Swagger)", 8000, "/docs", "`api`", "—"),
+    ("JupyterLab", "Notebooks de análisis", 8888, "", "`nb`", "sin token"),
+    ("Documentación MkDocs", "Esta documentación en local, con recarga", 8001, "", "`docs`", "—"),
+    ("Grafana", "Dashboards de telemetría y salud del pipeline", 13000, "", "—",
+     "acceso anónimo; administrador: `GRAFANA_ADMIN_USER` / `GRAFANA_ADMIN_PASSWORD` en `.devcontainer/.env`"),
+    ("Flink Web UI", "Jobs, TaskManagers y métricas de Flink", 18081, "", "—", "—"),
+    ("Redpanda Console", "Topics y mensajes de Kafka", 18080, "", "—", "—"),
+    ("InfluxDB UI", "Series temporales (hot path)",
+     18086, "", "—", "`INFLUX_ADMIN_PASSWORD` en `.devcontainer/.env`"),
+    ("Consola RustFS", "Consola web del data lake (el login puede fallar en Codespaces)", 19001, "", "—",
+     "`S3_ACCESS_KEY` / `S3_SECRET_KEY` en `.devcontainer/.env`"),
+    ("Cliente web S3 (s3manager)", "Navegar el bucket `datalake`, solo lectura", 19002, "", "`s3-web`", "—"),
+    ("Prometheus (/targets)", "Métricas de la infraestructura y estado de los targets", 19090, "/targets", "—", "—"),
+]
+
+DOCS_OFICIALES = [
+    ("Eclipse Mosquitto (MQTT)", "https://mosquitto.org/documentation/"),
+    ("MQTT (especificación)", "https://mqtt.org/"),
+    ("Redpanda", "https://docs.redpanda.com/"),
+    ("Apache Kafka", "https://kafka.apache.org/documentation/"),
+    ("Apache Flink 1.18", "https://nightlies.apache.org/flink/flink-docs-release-1.18/"),
+    ("PyFlink (Flink 1.18)", "https://nightlies.apache.org/flink/flink-docs-release-1.18/docs/dev/python/overview/"),
+    ("InfluxDB 2.x", "https://docs.influxdata.com/influxdb/v2/"),
+    ("Grafana", "https://grafana.com/docs/grafana/latest/"),
+    ("Prometheus", "https://prometheus.io/docs/"),
+    ("DuckDB", "https://duckdb.org/docs/"),
+    ("RustFS", "https://docs.rustfs.com/"),
+    ("boto3 (S3)", "https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/s3.html"),
+    ("Streamlit", "https://docs.streamlit.io/"),
+    ("FastAPI", "https://fastapi.tiangolo.com/"),
+    ("JupyterLab", "https://jupyterlab.readthedocs.io/"),
+    ("MkDocs Material", "https://squidfunk.github.io/mkdocs-material/"),
+    ("uv", "https://docs.astral.sh/uv/"),
+    ("Docker Compose", "https://docs.docker.com/compose/"),
+]
+
+
+def url_servicio(port: int, path: str = "") -> str:
+    """Construye la URL de un servicio del stack según el entorno.
+
+    En un Codespace usa la URL reenviada por GitHub
+    (``https://<codespace>-<puerto>.<dominio><ruta>``); fuera de él, ``localhost``.
+
+    Args:
+        port: Puerto externo del servicio (p. ej. 8501).
+        path: Ruta opcional que empieza por ``/`` (p. ej. ``"/docs"``).
+
+    Returns:
+        URL completa lista para usar en un enlace.
+    """
+    name = os.environ.get("CODESPACE_NAME")
+    domain = os.environ.get("GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN")
+    if name and domain:
+        return f"https://{name}-{port}.{domain}{path}"
+    return f"http://localhost:{port}{path}"
 
 
 def render() -> None:
@@ -222,6 +284,29 @@ streamlit run src/05_ui/app.py --server.port 8501
         width='stretch',
         hide_index=True,
     )
+
+    st.divider()
+
+    # ── Webs del proyecto ──────────────────────────────────────
+    st.markdown("### Servicios del Codespace")
+    st.caption(
+        "Los puertos del Codespace son **Private**: los enlaces solo funcionan para el "
+        "propietario con la sesión de GitHub iniciada. Alternativa: pestaña **Puertos** "
+        "de VS Code (icono del globo junto al puerto). Los servicios con alias deben "
+        "arrancarse antes en una terminal."
+    )
+    filas = ["| Servicio | Para qué sirve | Puerto | Enlace | Se arranca con | Credenciales |",
+             "|---|---|---|---|---|---|"]
+    for nombre, uso, port, path, alias, cred in WEBS_CODESPACE:
+        url = url_servicio(port, path)
+        filas.append(f"| **{nombre}** | {uso} | {port} | [{url}]({url}) | {alias} | {cred} |")
+    st.markdown("\n".join(filas))
+
+    st.markdown("### Documentación oficial de las tecnologías")
+    filas = ["| Tecnología | Documentación |", "|---|---|"]
+    for nombre, url in DOCS_OFICIALES:
+        filas.append(f"| {nombre} | [{url}]({url}) |")
+    st.markdown("\n".join(filas))
 
     st.divider()
     st.caption("ILERNA Smart-Industry — Programación IA PAC DES")
