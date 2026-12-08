@@ -37,7 +37,7 @@ Comprobar que están **Up** (healthy donde aplica):
 - [ ] `taskmanager` — Up
 - [ ] `influxdb` — Up, **healthy**
 - [ ] `rustfs` (RustFS) — Up (sin healthcheck: es normal que no ponga *healthy*)
-- [ ] `s3web` (cliente web S3) — Up (lo lanza `init_pipeline.sh`; opcional)
+- [ ] `s3-web` (cliente web S3) — Up (lo lanza `init_pipeline.sh`; opcional)
 - [ ] `grafana` — Up
 - [ ] `prometheus` — Up (métricas; UI en 19090)
 
@@ -72,7 +72,7 @@ En Codespaces: pestaña **Ports** → abrir cada puerto en el navegador.
 - [ ] **InfluxDB** (18086) — pantalla de login, entrar con `admin` / `Ilerna_Programaci0n`
 - [ ] **RustFS Console** (19001) — pantalla de login, `admin` / `Ilerna_Programaci0n`. En Codespaces el login
       puede fallar (`SignatureDoesNotMatch` por el proxy de puertos): no es bloqueante.
-- [ ] **S3 Web** (19002) — se ve el bucket `datalake` (solo lectura). Si no carga: `s3web status`
+- [ ] **S3 Web** (19002) — se ve el bucket `datalake` (solo lectura). Si no carga: `s3-web status`
 - [ ] **Grafana** (13000) — entra sin login (acceso anónimo; admin: `admin` / `Ilerna_Programaci0n`).
       Dashboards *Telemetría IoT* y *Redpanda / Kafka* con datos. Si algún panel falla:
       `python tests/check_grafana_panels.py`
@@ -306,10 +306,10 @@ docker exec $JM flink run -py /opt/flink/jobs/flink_normalization_job.py &
 # 5. Flink Analítica + Alertas — Hito 3
 docker exec $JM flink run -py /opt/flink/jobs/flink_analytics_job.py &
 
-# Nota: init_pipeline.sh ya lanzó los 3 jobs (con checkpoints cada 30 s) y rustfs-writer;
-# los pasos 3-5 solo son necesarios si falta algún job. Para relanzarlos sin perder estado: flink-restart / reanudar.
+# Nota: init_pipeline.sh ya lanzó los 3 jobs (con checkpoints cada 30 s) y writer;
+# los pasos 3-5 solo son necesarios si falta algún job. Para relanzarlos sin perder estado: flink-restart / pipeline-resume.
 # (kafka_to_rustfs.py ya arrancó automáticamente con init_pipeline.sh)
-# Si necesitas relanzarlo: python src/03_storage/kafka_to_rustfs.py &  (alias: rustfs-writer)
+# Si necesitas relanzarlo: python src/03_storage/kafka_to_rustfs.py &  (alias: writer)
 
 # 6. FastAPI — Hito 4 (Terminal 3) — alias: api
 uvicorn src.api.main:app --host 0.0.0.0 --port 8000 --reload
@@ -322,7 +322,7 @@ streamlit run src/05_ui/app.py --server.port 8501
 
 - [ ] El bridge muestra mensajes: `↦ machine-XXX | XX.XX C/F/K → sensors_raw`
 - [ ] El bridge descarta mensajes corruptos con `WARNING Mensaje rechazado`
-- [ ] `estado` muestra contenedores, 3 jobs RUNNING con su último checkpoint reciente (< 1 min), procesos `bridge` y `rustfs-writer` vivos y, al final, `Todo en marcha` en «Qué hacer ahora»
+- [ ] `pipeline-status` muestra contenedores, 3 jobs RUNNING con su último checkpoint reciente (< 1 min), procesos `bridge` y `writer` vivos y, al final, `Todo en marcha` en «Qué hacer ahora»
 - [ ] En Flink UI (18081) → **Jobs** aparecen **3 jobs** en estado RUNNING:
   - [ ] `sensor-hash-chain-verifier` (Aportación A1)
   - [ ] `sensor-normalization` (Hito 2)
@@ -540,17 +540,17 @@ jupyter nbconvert --to notebook --execute notebooks/01_exploracion_datos.ipynb \
 Con el pipeline en marcha y `sim` generando datos:
 
 ```bash
-estado                 # panel: contenedores, jobs + último checkpoint, procesos, topics, qué hacer
-reanudar --dry-run     # muestra qué relanzaría, sin tocar nada
-reanudar               # relanza lo que falte desde su último checkpoint (no borra datos)
+pipeline-status                 # panel: contenedores, jobs + último checkpoint, procesos, topics, qué hacer
+pipeline-resume --dry-run       # muestra qué relanzaría, sin tocar nada
+pipeline-resume                 # relanza lo que falte desde su último checkpoint (no borra datos)
 ```
 
-- [ ] `estado` muestra un checkpoint por job con antigüedad < 1 min (Flink guarda uno cada 30 s en el volumen `flink-checkpoints`)
+- [ ] `pipeline-status` muestra un checkpoint por job con antigüedad < 1 min (Flink guarda uno cada 30 s en el volumen `flink-checkpoints`)
 - [ ] Tras `flink-restart` los 3 jobs vuelven a RUNNING y `sensors_verified` sigue creciendo (la cadena de hashes no se rompe)
-- [ ] Tras parar y reanudar el Codespace, `postStartCommand` reanuda solo (log en `.state/reanudar.log`) y `estado` lo confirma
-- [ ] `procesos-parar bridge` detiene el bridge y `reanudar` lo vuelve a lanzar sin duplicarlo
+- [ ] Tras parar y reanudar el Codespace, `postStartCommand` reanuda solo (log en `.state/reanudar.log`) y `pipeline-status` lo confirma
+- [ ] `pipeline-stop bridge` detiene el bridge y `pipeline-resume` lo vuelve a lanzar sin duplicarlo
 - [ ] `.state/sim_chain_state.json` existe (cadena de hashes del simulador; `.state/` la ignora git)
-- [ ] (Solo si quieres empezar de cero) `reset-pipeline` pide escribir `SI`, borra topics, checkpoints y cadena y relanza los 3 jobs
+- [ ] (Solo si quieres empezar de cero) `pipeline-reset` pide escribir `SI`, borra topics, checkpoints y cadena y relanza los 3 jobs
 
 ---
 
@@ -565,13 +565,13 @@ dps                   # estado (equivale a docker compose ps)
 # proyecto (nombre distinto al de Codespaces) y choca con los puertos.
 
 # Panel de estado, reanudar sin borrar datos, o reiniciar de cero (DESTRUCTIVO, pide SI)
-estado
-reanudar
-reset-pipeline
+pipeline-status
+pipeline-resume
+pipeline-reset
 
 # Estado de los targets de Prometheus y recursos de los contenedores
 prom-targets
-resources
+stack-resources
 
 # Ver logs de un servicio
 docker logs $(docker ps -qf "label=com.docker.compose.service=jobmanager") --tail=100 -f

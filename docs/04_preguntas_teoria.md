@@ -242,20 +242,20 @@ Cada mensaje lleva un campo `hash` calculado como `SHA256(hash_anterior + payloa
 
 **¿Qué hace `init_pipeline.sh` al ejecutarlo?**
 
-Es la inicialización de la **primera vez**. Si el pipeline ya estaba inicializado (existe `.state/pipeline_inicializado`) **no purga nada por sorpresa**: pregunta, y por defecto (Enter) reanuda como `reanudar`, sin borrar datos. El camino destructivo es explícito: `reset-pipeline` (o escribir `reset` y confirmar con `SI`). En la primera ejecución:
+Es la inicialización de la **primera vez**. Si el pipeline ya estaba inicializado (existe `.state/pipeline_inicializado`) **no purga nada por sorpresa**: pregunta, y por defecto (Enter) reanuda como `pipeline-resume`, sin borrar datos. El camino destructivo es explícito: `pipeline-reset` (o escribir `reset` y confirmar con `SI`). En la primera ejecución:
 
 1. Cancela los jobs anteriores, borra sus checkpoints y recrea los 4 topics Kafka en Redpanda (`sensors_raw`, `sensors_clean`, `sensors_verified`, `sensors_invalid`): borra y crea, así que **purga los mensajes** y reinicia la hash-chain (`.state/sim_chain_state.json`).
 2. Crea el bucket `datalake` en RustFS.
 3. Lanza los 3 jobs Flink (normalization, hash_verifier, analytics) con checkpoints cada 30 s y espera a que estén `RUNNING`.
 4. Arranca `kafka_to_rustfs.py` como proceso Python en background (cold path).
 5. Marca el pipeline como inicializado y prepara las herramientas S3 opcionales (AWS CLI con la función `s3` y el cliente web s3manager en :19002). Si fallan, solo avisan.
-6. Añade aliases de desarrollo a `~/.bashrc` (`sim`, `bridge`, `api`, `ui`, `reanudar`, `estado`, `flink-jobs`, `rustfs-writer`, etc.).
+6. Añade aliases de desarrollo a `~/.bashrc` (`sim`, `bridge`, `api`, `ui`, `pipeline-resume`, `pipeline-status`, `flink-jobs`, `writer`, etc.).
 
 ---
 
 **Al parar y reanudar el Codespace, ¿cómo recupera Flink su estado y qué garantía de entrega ofrece este pipeline? ¿Por qué aparecen duplicados?**
 
-Cada 30 s Flink toma un *checkpoint* (estado de los operadores, como el `ValueState` del hash verifier, más los offsets de Kafka) y lo guarda en el volumen `flink-checkpoints`. `reanudar` relanza cada job con `flink run -s <checkpoint>`: el estado se restaura y Kafka se relee desde el offset guardado. Los `KafkaSink` están en `AT_LEAST_ONCE`: lo procesado entre el último checkpoint y la parada se reprocesa y se vuelve a escribir, así que puede haber **duplicados** (nunca pérdidas). *Exactly-once* exigiría sinks transaccionales (`DeliveryGuarantee.EXACTLY_ONCE` con transacciones Kafka y consumidores `read_committed`), a costa de más latencia y complejidad.
+Cada 30 s Flink toma un *checkpoint* (estado de los operadores, como el `ValueState` del hash verifier, más los offsets de Kafka) y lo guarda en el volumen `flink-checkpoints`. `pipeline-resume` relanza cada job con `flink run -s <checkpoint>`: el estado se restaura y Kafka se relee desde el offset guardado. Los `KafkaSink` están en `AT_LEAST_ONCE`: lo procesado entre el último checkpoint y la parada se reprocesa y se vuelve a escribir, así que puede haber **duplicados** (nunca pérdidas). *Exactly-once* exigiría sinks transaccionales (`DeliveryGuarantee.EXACTLY_ONCE` con transacciones Kafka y consumidores `read_committed`), a costa de más latencia y complejidad.
 
 ---
 
@@ -381,15 +381,15 @@ Codespaces de 2 cores / 8GB RAM ejecuta simultáneamente: jobmanager (560MB), ta
 
 ---
 
-**Si se ejecuta `init_pipeline.sh` dos veces seguidas, ¿por qué ya no vuelve a lanzar otros 3 jobs ni a purgar los topics, y qué problema evita eso (jobs duplicados, mensajes duplicados en `sensors_raw`)? ¿Qué diferencia hay entre `reanudar` y `reset-pipeline`?**
+**Si se ejecuta `init_pipeline.sh` dos veces seguidas, ¿por qué ya no vuelve a lanzar otros 3 jobs ni a purgar los topics, y qué problema evita eso (jobs duplicados, mensajes duplicados en `sensors_raw`)? ¿Qué diferencia hay entre `pipeline-resume` y `pipeline-reset`?**
 
 ---
 
-**El `rustfs-writer` usa `consumer.commit()` manual. ¿Qué ocurriría si el proceso se mata justo después de subir un archivo a RustFS pero antes del commit? ¿Y si se mata justo después del commit pero antes de subir?**
+**El `writer` usa `consumer.commit()` manual. ¿Qué ocurriría si el proceso se mata justo después de subir un archivo a RustFS pero antes del commit? ¿Y si se mata justo después del commit pero antes de subir?**
 
 ---
 
-**`nohup python kafka_to_rustfs.py > /tmp/rustfs_writer.log 2>&1 &` — ¿qué significa `2>&1`? ¿Dónde irían los mensajes de error sin esa redirección?**
+**`nohup python kafka_to_rustfs.py > /tmp/writer.log 2>&1 &` — ¿qué significa `2>&1`? ¿Dónde irían los mensajes de error sin esa redirección?**
 
 ---
 

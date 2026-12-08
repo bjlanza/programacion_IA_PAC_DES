@@ -94,8 +94,8 @@ Sistema de telemetría IoT con procesamiento en tiempo real para monitorización
 > (repositorio archivado en abril de 2026). Ahora el cold path usa **RustFS** (`rustfs/rustfs:1.0.6`),
 > compatible con la API S3. Nombres actuales: servicio/hostname Docker `rustfs` (`S3_ENDPOINT=rustfs:9000`),
 > variables `S3_ENDPOINT`, `S3_ACCESS_KEY`, `S3_SECRET_KEY` y `S3_BUCKET`, cliente Python **boto3**
-> (cualquier librería S3 sirve), script `kafka_to_rustfs.py`, log `/tmp/rustfs_writer.log` y consumer
-> group de Kafka `py-rustfs-writer`. Alias de desarrollo: `rustfs-writer`, `rustfs-status`, `rustfs-log`, `compact` (capa batch: compacta el NDJSON a Parquet en `s3://datalake/parquet/`).
+> (cualquier librería S3 sirve), script `kafka_to_rustfs.py`, log `/tmp/writer.log` y consumer
+> group de Kafka `py-rustfs-writer`. Alias de desarrollo: `writer`, `s3-status`, `writer-log`, `compact` (capa batch: compacta el NDJSON a Parquet en `s3://datalake/parquet/`).
 > Comprobar que responde: `python -c "import urllib.request;print(urllib.request.urlopen('http://rustfs:9000/health').status)"`.
 > La imagen no incluye el cliente `mc`.
 >
@@ -105,7 +105,7 @@ Sistema de telemetría IoT con procesamiento en tiempo real para monitorización
 >
 > | Herramienta | Cómo | Para qué |
 > |---|---|---|
-> | **Cliente web S3** (s3manager) | puerto **19002** en la pestaña Ports · `s3web start\|stop\|status` | Navegar buckets y descargar archivos. **Solo lectura**. Firma desde el servidor, así que no le afecta el proxy |
+> | **Cliente web S3** (s3manager) | puerto **19002** en la pestaña Ports · `s3-web start\|stop\|status` | Navegar buckets y descargar archivos. **Solo lectura**. Firma desde el servidor, así que no le afecta el proxy |
 > | **AWS CLI** (perfil `rustfs`) | `s3 ls s3://datalake/ --recursive --human-readable` · `s3 cp s3://datalake/<clave> -` | Terminal: listar, ver contenido, descargar |
 > | **Script Python** | `python tests/list_datalake.py [--preview]` | Resumen de objetos, tamaños y particiones por hora |
 >
@@ -125,10 +125,10 @@ Sistema de telemetría IoT con procesamiento en tiempo real para monitorización
 │   ├── .env.example                # Credenciales y configuración (fuente única); se copia a .env
 │   ├── init_env.sh                 # initializeCommand: crea/completa .devcontainer/.env desde .env.example
 │   ├── prometheus/prometheus.yml   # Configuración de scrape de Prometheus
-│   ├── start.sh                    # postStartCommand: levanta Docker y espera healthy (y lanza `reanudar` si procede)
+│   ├── start.sh                    # postStartCommand: levanta Docker y espera healthy (y lanza `pipeline-resume` si procede)
 │   ├── init_pipeline.sh            # MANUAL, 1ª vez: topics, bucket RustFS, jobs Flink, herramientas S3, aliases
-│   ├── resume_pipeline.sh          # `reanudar`: reanuda jobs (desde checkpoint) y procesos sin borrar datos
-│   ├── estado_pipeline.sh          # `estado`: panel de estado del pipeline
+│   ├── resume_pipeline.sh          # `pipeline-resume`: reanuda jobs (desde checkpoint) y procesos sin borrar datos
+│   ├── estado_pipeline.sh          # `pipeline-status`: panel de estado del pipeline
 │   ├── pipeline_lib.sh             # Funciones compartidas (jobs, checkpoints, procesos, .state/)
 │   ├── setup_s3_cli.sh             # AWS CLI v2 + perfil "rustfs" + función `s3` (no bloqueante)
 │   └── s3web.sh                    # Cliente web S3 s3manager en :19002 (docker run, no bloqueante)
@@ -243,27 +243,31 @@ Una vez que `start.sh` finalice, ejecuta en el terminal:
 source .devcontainer/init_pipeline.sh
 ```
 
+(a partir de entonces el mismo comando está disponible como `pipeline-init`).
+
 Esto (la **primera vez**; si el pipeline ya estaba inicializado ofrece reanudar, ver más abajo):
 - Crea los **topics Kafka** (`sensors_raw`, `sensors_clean`, `sensors_verified`, `sensors_invalid`)
 - Crea el **bucket RustFS** `datalake`
 - Lanza los **3 jobs Flink** (normalización, analytics, hash verifier)
-- Arranca el **rustfs-writer** (cold path Python)
+- Arranca el **writer** (cold path Python)
 - Prepara las **herramientas S3** opcionales: AWS CLI con la función `s3` y el cliente web en el puerto 19002
   (si alguna falla, solo avisa)
 - Añade **aliases de desarrollo** al shell (tabla completa en [Aliases disponibles](#aliases-disponibles); `aliases` los lista en la terminal)
 
 > Lánzalo con `source` (no con `bash`) para que los aliases funcionen ya en esa terminal.
-> Si lo lanzaste con `bash`, ejecuta `source ~/.bashrc` o abre una terminal nueva.
+> Si lo lanzaste con `bash`, ejecuta `source ~/.bashrc` o abre una terminal nueva. Si vienes de una versión
+> anterior del repositorio con otros nombres de comando, vuelve a ejecutarlo y abre una terminal nueva (o `exec bash`):
+> el bloque de `~/.bashrc` se reemplaza entero.
 
 ### 3. Arrancar el pipeline completo
 
 > **Importante:** la primera ejecución de `init_pipeline.sh` **purga y recrea los topics** (se pierden
 > los mensajes y se reinicia la hash-chain). Si el pipeline ya estaba inicializado, el script te
 > pregunta: Enter reanuda sin borrar nada y solo `reset` (más confirmar con `SI`) empieza de cero.
-> El camino destructivo explícito es `reset-pipeline`. Para volver a trabajar tras parar el
-> Codespace usa `reanudar` (ver más abajo).
+> El camino destructivo explícito es `pipeline-reset`. Para volver a trabajar tras parar el
+> Codespace usa `pipeline-resume` (ver más abajo).
 >
-> `init_pipeline.sh` ya arranca el `rustfs-writer` automáticamente y espera
+> `init_pipeline.sh` ya arranca el `writer` automáticamente y espera
 > a que los 3 jobs Flink estén `RUNNING`. **No arranques `sim` hasta que el script confirme
 > que los jobs están listos** — si el simulador arranca antes que el hash verifier,
 > todos los mensajes irán al DLQ y `sensors_verified` quedará vacío.
@@ -295,8 +299,8 @@ mqtt-sub
 # equivale a: mosquitto_sub -h mosquitto -p 1883 -t "sensors/telemetry" -v
 ```
 
-> **rustfs-writer** ya corre en background (arrancado por `init_pipeline.sh`).
-> Verifica con `rustfs-status`. Si se cayó, relánzalo con `rustfs-writer &`.
+> **writer** ya corre en background (arrancado por `init_pipeline.sh`).
+> Verifica con `s3-status`. Si se cayó, relánzalo con `writer &`.
 > Escribe archivos JSON a RustFS cada 60s — espera ~1 min para ver el primer archivo.
 
 En ~30 segundos empezarán a llegar datos a Redpanda y desde ahí Flink los procesará hacia InfluxDB y RustFS.
@@ -311,75 +315,89 @@ offsets de Kafka) en el volumen `flink-checkpoints`, y la cadena de hashes del s
 
 | Comando | Qué hace |
 |---|---|
-| `reanudar` (o `resume`) | Espera a la infraestructura, relanza los jobs Flink **desde su último checkpoint** y los procesos en background (`bridge`, `rustfs-writer`). No borra nada. Opciones: `--sin-procesos`, `--dry-run`. |
-| `estado` | Panel de una pantalla: contenedores, jobs y último checkpoint, procesos, mensajes por topic, lag y qué hacer ahora. |
-| `reset-pipeline` | **Destructivo**: borra topics, checkpoints y cadena y vuelve a inicializar. Pide escribir `SI` (`--yes` lo salta). |
+| `pipeline-resume` | Espera a la infraestructura, relanza los jobs Flink **desde su último checkpoint** y los procesos en background (`bridge`, `writer`). No borra nada. Opciones: `--sin-procesos`, `--dry-run`. |
+| `pipeline-status` | Panel de una pantalla: contenedores, jobs y último checkpoint, procesos, mensajes por topic, lag y qué hacer ahora. |
+| `pipeline-reset` | **Destructivo**: borra topics, checkpoints y cadena y vuelve a inicializar. Pide escribir `SI` (`--yes` lo salta). |
 
-Si el pipeline ya estaba inicializado, `postStartCommand` ejecuta `reanudar` solo al arrancar el
-Codespace (log en `.state/reanudar.log`); comprueba con `estado` y después lanza `sim`.
+Si el pipeline ya estaba inicializado, `postStartCommand` ejecuta `pipeline-resume` solo al arrancar el
+Codespace (log en `.state/reanudar.log`); comprueba con `pipeline-status` y después lanza `sim`.
 
 ### Aliases disponibles
 
-`init_pipeline.sh` los escribe en `~/.bashrc`; `aliases` los muestra en la terminal.
+`init_pipeline.sh` los escribe en `~/.bashrc` (el bloque se reemplaza entero cada vez); `aliases` los muestra en la terminal.
 
-**Pipeline**
+**Lanzadores**
 
 | Alias | Qué hace |
 |---|---|
 | `sim` | Simulador de sensores (`--machines 5 --fault-rate 0.1`; admite `--seed`, `--anomaly-rate`, `--reset-chain`) |
 | `bridge` | Puente MQTT → Redpanda (no se duplica si ya corre en background) |
-| `mqtt-sub` | Suscribe a `sensors/telemetry` (necesita `mosquitto_sub`; si falta, `mqtt-install`) |
-| `mqtt-install` | Instala `mosquitto-clients` con `apt-get` (para usar `mqtt-sub`) |
-| `procesos-parar` | Detiene procesos en background registrados en `.state/procesos` (`procesos-parar bridge` o `todos`) |
+| `writer` | Cold path `kafka_to_rustfs.py` (en background: `writer &`; no se duplica) |
+| `api` | FastAPI en :8000 |
+| `ui` | Dashboard Streamlit en :8501 |
+| `nb` | JupyterLab en :8888 |
+| `docs` | Documentación web (MkDocs) en :8001 |
+| `compact` | Capa batch: NDJSON → Parquet en `s3://datalake/parquet/` (`--day YYYY-MM-DD`, `--dry-run`) |
+
+**Pipeline**
+
+| Alias | Qué hace |
+|---|---|
+| `pipeline-init` | Inicializa el pipeline la primera vez (`source .devcontainer/init_pipeline.sh`) |
+| `pipeline-resume` | Relanza jobs (desde checkpoint) y procesos sin borrar datos. Opciones: `--sin-procesos`, `--dry-run` |
+| `pipeline-status` | Panel de estado de todo el pipeline |
+| `pipeline-reset` | **Destructivo**: topics + checkpoints + cadena; pide `SI` (`--yes` lo salta) |
+| `pipeline-verify` | `tests/verify_pipeline.sh`: verificación completa del pipeline |
+| `pipeline-verify-db` | `tests/test_databases.py`: verificación de bases de datos y Grafana |
+| `pipeline-stop` | Detiene procesos en background registrados en `.state/procesos` (`pipeline-stop bridge`, `pipeline-stop writer` o `pipeline-stop all`) |
 
 **Flink**
 
 | Alias | Qué hace |
 |---|---|
-| `flink-jobs` | Jobs activos con nombre y estado |
-| `flink-list` | Lista de jobs (JSON crudo) |
+| `flink-jobs` | Jobs activos con nombre y estado (`flink-jobs --all` incluye los CANCELED/FAILED/FINISHED) |
 | `flink-status` | Resumen de jobs y TaskManagers (slots libres) |
-| `flink-logs` | Últimas 20 líneas del log de cada job (dentro del jobmanager) |
-| `flink-run` | `flink run` dentro del jobmanager |
+| `flink-logs` | Últimas 20 líneas del log de cada job de `PL_JOBS` (dentro del jobmanager) |
 | `flink-restart` | Cancela y relanza los 3 jobs **restaurando su último checkpoint** |
-| `tm-health` | Reinicios, OOM y consumo del TaskManager |
+| `flink-run` | `flink run` dentro del jobmanager |
+| `flink-tm-health` | Reinicios, OOM y consumo del TaskManager |
 
-**Almacenamiento**
+**S3 / RustFS**
 
 | Alias | Qué hace |
 |---|---|
-| `rustfs-writer` | Cold path `kafka_to_rustfs.py` (en background: `rustfs-writer &`) |
-| `rustfs-status` / `rustfs-log` | Comprueba si corre el writer y sus últimas líneas / sigue su log |
-| `compact` | Capa batch: NDJSON → Parquet en `s3://datalake/parquet/` (`--day YYYY-MM-DD`, `--dry-run`) |
 | `s3` | AWS CLI contra RustFS (`s3 ls s3://datalake/ --recursive`); lo define `setup_s3_cli.sh` |
-| `s3web` | Cliente web S3 en :19002 (`s3web start\|stop\|status`) |
+| `s3api` | AWS CLI `s3api` contra RustFS (`s3api list-buckets`); lo define `setup_s3_cli.sh` |
+| `s3-web` | Cliente web S3 en :19002 (`s3-web start\|stop\|status`) |
+| `s3-status` | Comprueba si corre el writer y sus últimas líneas de log |
+| `writer-log` | Sigue el log del writer en tiempo real |
 
-**Web**
-
-| Alias | Qué hace |
-|---|---|
-| `api` | FastAPI en :8000 |
-| `ui` | Dashboard Streamlit en :8501 |
-| `docs` | Documentación web (MkDocs) en :8001 |
-| `nb` | JupyterLab en :8888 |
-
-**Diagnóstico**
+**MQTT**
 
 | Alias | Qué hace |
 |---|---|
-| `dps` / `dc` | Estado de los contenedores / `docker compose` del proyecto del Codespace |
-| `resources` | CPU, RAM, disco y consumo de cada contenedor |
+| `mqtt-install` | Instala `mosquitto-clients` con `apt-get` (para usar `mqtt-sub`) |
+| `mqtt-sub` | Suscribe a `sensors/telemetry` (necesita `mosquitto_sub`; si falta, `mqtt-install`) |
+
+**Métricas y recursos**
+
+| Alias | Qué hace |
+|---|---|
 | `prom-targets` | Estado (up/down) de los targets de Prometheus |
-| `verify` / `verify-db` | `tests/verify_pipeline.sh` / `tests/test_databases.py` |
-| `aliases` | Muestra la ayuda de aliases |
+| `stack-resources` | CPU, RAM, disco y consumo de cada contenedor |
 
-**Reanudación**
+**Docker**
 
 | Alias | Qué hace |
 |---|---|
-| `reanudar` / `resume` | Relanza jobs (desde checkpoint) y procesos sin borrar datos |
-| `estado` | Panel de estado de todo el pipeline |
-| `reset-pipeline` | Destructivo: topics + checkpoints + cadena; pide `SI` |
+| `dc` | `docker compose` del proyecto del Codespace |
+| `dps` | Estado de los contenedores del compose |
+
+**Ayuda**
+
+| Alias | Qué hace |
+|---|---|
+| `aliases` | Muestra la ayuda de aliases |
 
 > **Duplicados:** los sinks Kafka de Flink son *at-least-once*. Al restaurar, los mensajes posteriores
 > al último checkpoint se reprocesan y pueden aparecer repetidos en `sensors_clean`/`sensors_verified`.
@@ -393,18 +411,18 @@ Ejecuta los scripts en este orden:
 # 1. Infraestructura: ¿responden todos los servicios? (justo tras init_pipeline.sh)
 dps                                # estado de los contenedores (docker compose ps)
 bash tests/test_connectivity.sh
-s3web status                       # cliente web S3 en :19002 → "HTTP 200"
+s3-web status                       # cliente web S3 en :19002 → "HTTP 200"
 
 # 2. Conexiones E2E: ¿funciona cada servicio por separado?
 python tests/test_flow.py
 
 # 3. Datos reales: ¿fluyen datos por el pipeline? (tras ~2 min con bridge + sim corriendo)
-bash tests/verify_pipeline.sh      # alias: verify
+bash tests/verify_pipeline.sh      # alias: pipeline-verify
 #    Ejecútalo dos veces con 1 min de diferencia: sensors_verified debe seguir creciendo
 #    (si se queda fijo mientras sensors_raw crece, la cadena hash está rota → ver Resolución de problemas)
 
 # 4. Diagnóstico detallado de BBDDs y Grafana (si hay dudas)
-python tests/test_databases.py     # alias: verify-db
+python tests/test_databases.py     # alias: pipeline-verify-db
 
 # 5. Grafana: ¿responde cada panel? ¿están los endpoints que usan?
 python tests/check_grafana_panels.py
@@ -481,7 +499,7 @@ que choca con los puertos del primero. Para recrear todo: *Codespaces: Rebuild C
 
 ### Flink jobs caídos
 
-Si `flink-list` muestra menos de 3 jobs `RUNNING`:
+Si `flink-jobs` muestra menos de 3 jobs `RUNNING`:
 
 ```bash
 # Ver qué job falló y su excepción
@@ -523,17 +541,17 @@ Tras corregir el `docker-compose.yml`: `git pull` y *Codespaces: Rebuild Contain
 Si el log de `rustfs` muestra `SignatureDoesNotMatch` con la contraseña correcta, el problema es la firma
 de la petición tras el proxy de puertos de Codespaces, no la contraseña. No es bloqueante; usa:
 
-- el cliente web **s3manager** en el puerto **19002** (`s3web status` / `s3web start`), o
+- el cliente web **s3manager** en el puerto **19002** (`s3-web status` / `s3-web start`), o
 - la terminal: `s3 ls s3://datalake/ --recursive` o `python tests/list_datalake.py --preview`.
 
 ### Sin datos en RustFS (cold path)
 
 ```bash
 # Verificar si está corriendo y arrancarlo si no
-pgrep -f kafka_to_rustfs && echo "rustfs-writer OK" || { echo "Arrancando..."; rustfs-writer & }
+pgrep -f kafka_to_rustfs && echo "writer OK" || { echo "Arrancando..."; writer & }
 
 # Seguir el log
-tail -f /tmp/rustfs_writer.log
+tail -f /tmp/writer.log
 ```
 
 Los archivos JSON aparecen en `datalake/clean/year=.../month=.../day=.../hour=.../` cada 60 segundos.
@@ -594,12 +612,12 @@ pgrep -fa kafka_to_rustfs
 
 **Causa:** el simulador arrancó antes que el hash verifier, o los topics/estado de Flink se purgaron sin
 reiniciar la cadena del simulador (`.state/sim_chain_state.json`). Tras parar/reanudar el Codespace esto ya
-no debería pasar si usas `reanudar` (restaura los jobs desde su checkpoint y decide qué hacer con la cadena).
+no debería pasar si usas `pipeline-resume` (restaura los jobs desde su checkpoint y decide qué hacer con la cadena).
 Si `sensors_verified` se queda **congelado** mientras `sensors_raw` crece, el simulador es anterior
 a la corrección del fallo `broken_chain` (`git pull` y reinicia `sim`).
 
-**Solución:** parar el simulador, reiniciar de cero con `reset-pipeline` y arrancar en orden.
-`reset-pipeline` borra los topics, los checkpoints de Flink y la cadena de hashes
+**Solución:** parar el simulador, reiniciar de cero con `pipeline-reset` y arrancar en orden.
+`pipeline-reset` borra los topics, los checkpoints de Flink y la cadena de hashes
 (`.state/sim_chain_state.json`), y relanza los 3 jobs; no hace falta purgar a mano ni usar
 `flink-restart` (que restauraría checkpoints de topics ya purgados).
 
@@ -608,7 +626,7 @@ a la corrección del fallo `broken_chain` (`git pull` y reinicia `sim`).
 pkill -f simulator.py
 
 # 2. Reinicia de cero (pide escribir SI; --yes lo salta)
-reset-pipeline
+pipeline-reset
 
 # 3. Espera a que los 3 jobs estén RUNNING
 flink-jobs

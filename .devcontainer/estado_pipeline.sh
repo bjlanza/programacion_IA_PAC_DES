@@ -6,7 +6,7 @@
 #           su antigüedad), procesos Python de .state/procesos (vivo/caído), mensajes por
 #           topic y lag de los consumer groups, si existe la cadena de hashes del
 #           simulador, el final de .state/reanudar.log y una pista de "qué hacer ahora".
-# Uso:      estado     (alias de: bash .devcontainer/estado_pipeline.sh)
+# Uso:      pipeline-status     (alias de: bash .devcontainer/estado_pipeline.sh)
 # Variables: PL_JM_URL (REST de Flink, por defecto http://jobmanager:8081)
 # ─────────────────────────────────────────────
 set -uo pipefail
@@ -74,7 +74,7 @@ for j in sorted(active, key=lambda j: j["name"]):
 PY
 for entry in "${PL_JOBS[@]}"; do
   IFS='|' read -r key script name <<< "${entry}"
-  [[ -z "$(pl_job_active_id "${name}" 2>/dev/null)" ]] && HINTS+=("Job ${name} no está corriendo → reanudar")
+  [[ -z "$(pl_job_active_id "${name}" 2>/dev/null)" ]] && HINTS+=("Job ${name} no está corriendo → pipeline-resume")
 done
 
 # ── Procesos Python ─────────────────────────────────────────
@@ -86,7 +86,7 @@ if [[ -z "${NAMES}" ]]; then
 else
   for n in ${NAMES}; do
     if pl_proc_alive "${n}"; then echo -e "  ${PL_GREEN}vivo ${PL_NC} ${n}  ($(pl_proc_field "${n}" 3))"
-    else echo -e "  ${PL_RED}caído${PL_NC} ${n}  ($(pl_proc_field "${n}" 3))"; HINTS+=("Proceso ${n} caído → reanudar")
+    else echo -e "  ${PL_RED}caído${PL_NC} ${n}  ($(pl_proc_field "${n}" 3))"; HINTS+=("Proceso ${n} caído → pipeline-resume")
     fi
   done
 fi
@@ -124,6 +124,6 @@ if (( ${#HINTS[@]} == 0 )); then
   echo "  Todo en marcha. Si no lo has hecho: sim (simulador), api, ui."
 else
   for h in "${HINTS[@]}"; do echo "  · ${h}"; done
-  echo "  · Si 'reanudar' no lo arregla: reset-pipeline (empieza de cero, pide confirmación)"
+  echo "  · Si 'pipeline-resume' no lo arregla: pipeline-reset (empieza de cero, pide confirmación)"
 fi
 echo ""

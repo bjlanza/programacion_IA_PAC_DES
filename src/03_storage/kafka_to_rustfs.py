@@ -16,7 +16,7 @@ Posición en el pipeline:
   El offset se confirma (commit) solo tras escribir correctamente cada ventana.
 
 Uso:
-  alias ``rustfs-writer`` (devcontainer) o
+  alias ``writer`` (devcontainer) o
   python src/03_storage/kafka_to_rustfs.py
 
 Variables de entorno (opcionales):
@@ -63,7 +63,7 @@ _stats = {"consumed": 0, "files_written": 0, "errors": 0}
 def _signal_handler(sig, frame):
     """SIGINT/SIGTERM: detiene el bucle; ``run`` volcará la ventana pendiente antes de salir."""
     global _running
-    print("\n[rustfs-writer] Señal recibida, volcando y deteniendo...")
+    print("\n[writer] Señal recibida, volcando y deteniendo...")
     _running = False
 
 
@@ -85,7 +85,7 @@ def _ensure_bucket(client) -> None:
         client.head_bucket(Bucket=S3_BUCKET)
     except ClientError:
         client.create_bucket(Bucket=S3_BUCKET)
-        print(f"[rustfs-writer] Bucket '{S3_BUCKET}' creado")
+        print(f"[writer] Bucket '{S3_BUCKET}' creado")
 
 
 def _hive_path(ts: datetime, filename: str) -> str:
@@ -128,13 +128,13 @@ def _flush(client, records: list[dict]) -> bool:
         )
         _stats["files_written"] += 1
         print(
-            f"[rustfs-writer] ✓ {len(records)} registros → "
+            f"[writer] ✓ {len(records)} registros → "
             f"s3://{S3_BUCKET}/{object_name} ({len(data)/1024:.1f} KB)"
         )
         return True
     except Exception as e:
         _stats["errors"] += 1
-        print(f"[rustfs-writer] ✗ Error escribiendo en RustFS: {e}")
+        print(f"[writer] ✗ Error escribiendo en RustFS: {e}")
         return False
 
 
@@ -144,7 +144,7 @@ def run():
     Usa ``enable.auto.commit=False``: solo confirma el offset si el volcado de
     la ventana tuvo éxito. Al terminar vuelca lo pendiente y cierra el consumidor.
     """
-    print("[rustfs-writer] Iniciando sensors_clean → RustFS JSON writer")
+    print("[writer] Iniciando sensors_clean → RustFS JSON writer")
     print(f"  Kafka : {KAFKA_BROKER}  topic={KAFKA_TOPIC}  group={KAFKA_GROUP}")
     print(f"  RustFS : {S3_ENDPOINT}  bucket={S3_BUCKET}/{S3_PATH}  ventana={WINDOW_SECONDS}s")
     print()
@@ -159,7 +159,7 @@ def run():
         "enable.auto.commit": False,
     })
     consumer.subscribe([KAFKA_TOPIC])
-    print(f"[rustfs-writer] Suscrito a '{KAFKA_TOPIC}'. Ctrl+C para detener.\n")
+    print(f"[writer] Suscrito a '{KAFKA_TOPIC}'. Ctrl+C para detener.\n")
 
     window: list[dict] = []
     window_start = time.monotonic()
@@ -179,10 +179,10 @@ def run():
                     window.append(record)
                     _stats["consumed"] += 1
                     if len(window) % 50 == 0:
-                        print(f"[rustfs-writer] ← {len(window)} en ventana actual...")
+                        print(f"[writer] ← {len(window)} en ventana actual...")
                 except Exception as e:
                     _stats["errors"] += 1
-                    print(f"[rustfs-writer] ✗ Mensaje inválido: {e}")
+                    print(f"[writer] ✗ Mensaje inválido: {e}")
 
             if time.monotonic() - window_start >= WINDOW_SECONDS:
                 if window and _flush(s3_client, window):
@@ -197,7 +197,7 @@ def run():
         if window:
             _flush(s3_client, window)
         consumer.close()
-        print(f"\n[rustfs-writer] Detenido. Stats: {_stats}")
+        print(f"\n[writer] Detenido. Stats: {_stats}")
 
 
 if __name__ == "__main__":

@@ -109,11 +109,11 @@ echo -e "${GREEN}✅ Infraestructura lista.${NC}"
 echo ""
 if [[ -f .state/pipeline_inicializado ]]; then
   echo "    El pipeline ya estaba inicializado: postStartCommand lo reanuda solo (sin borrar datos)."
-  echo "    Sigue el progreso con:  tail -f .state/reanudar.log   y comprueba con:  estado"
-  echo "    (reanudación manual: reanudar · empezar de cero: reset-pipeline)"
+  echo "    Sigue el progreso con:  tail -f .state/reanudar.log   y comprueba con:  pipeline-status"
+  echo "    (reanudación manual: pipeline-resume · empezar de cero: pipeline-reset)"
 else
   echo "    Ejecuta el siguiente comando para inicializar el pipeline:"
   echo ""
-  echo "    source .devcontainer/init_pipeline.sh"
+  echo "    source .devcontainer/init_pipeline.sh     (después, el comando equivalente será: pipeline-init)"
 fi
 echo ""

@@ -150,14 +150,14 @@ python src/01_ingestion/mqtt_to_redpanda_bridge.py
 
 # 3. Jobs Flink: los lanza init_pipeline.sh; para relanzarlos restaurando su último checkpoint
 flink-restart
-# alias: flink-jobs / flink-status / flink-logs / tm-health
+# alias: flink-jobs / flink-status / flink-logs / flink-tm-health
 
 # 3b. Tras parar/reanudar el Codespace (no borra datos)
-# alias: reanudar (o resume)  ·  panel: estado  ·  de cero: reset-pipeline (pide SI)
+# alias: pipeline-resume  ·  panel: pipeline-status  ·  de cero: pipeline-reset (pide SI)
 
 # 4. Cold path: Kafka → RustFS (ya lo arranca init_pipeline.sh)
 python src/03_storage/kafka_to_rustfs.py
-# alias: rustfs-writer   ·  estado: rustfs-status  ·  log: rustfs-log
+# alias: writer   ·  estado: s3-status  ·  log: writer-log
 
 # Capa batch: compactar el NDJSON a Parquet (datalake/parquet/)
 python src/03_storage/compact_to_parquet.py
@@ -165,7 +165,7 @@ python src/03_storage/compact_to_parquet.py
 
 # Ver el contenido del bucket sin consola web
 python tests/list_datalake.py --preview
-# o: s3 ls s3://datalake/ --recursive   ·   web: puerto 19002 (s3web)
+# o: s3 ls s3://datalake/ --recursive   ·   web: puerto 19002 (s3-web)
 
 # 5. FastAPI
 uvicorn src.api.main:app --host 0.0.0.0 --port 8000 --reload
@@ -183,12 +183,14 @@ streamlit run src/05_ui/app.py --server.port 8501
 
     | Grupo | Alias |
     |-------|-------|
-    | **Pipeline** | `sim`, `bridge`, `mqtt-sub`, `mqtt-install` (instala `mosquitto-clients`), `procesos-parar bridge` o `procesos-parar todos` |
-    | **Flink** | `flink-jobs`, `flink-list`, `flink-status`, `flink-logs`, `flink-run`, `flink-restart`, `tm-health` |
-    | **Almacenamiento** | `rustfs-writer`, `rustfs-status`, `rustfs-log`, `compact`, `s3` (AWS CLI), `s3web` (start, stop, status) |
-    | **Web** | `api` (:8000), `ui` (:8501), `docs` (:8001), `nb` (:8888) |
-    | **Diagnóstico** | `dps`, `dc`, `resources`, `prom-targets`, `verify`, `verify-db`, `aliases` |
-    | **Reanudación** | `reanudar` (o `resume`), `estado`, `reset-pipeline` (destructivo) |
+    | **Lanzadores** | `sim`, `bridge`, `writer`, `api` (:8000), `ui` (:8501), `nb` (:8888), `docs` (:8001), `compact` |
+    | **Pipeline** | `pipeline-init`, `pipeline-resume`, `pipeline-status`, `pipeline-reset` (destructivo), `pipeline-verify`, `pipeline-verify-db`, `pipeline-stop` (`bridge`, `writer` o `all`) |
+    | **Flink** | `flink-jobs` (`--all`), `flink-status`, `flink-logs`, `flink-restart`, `flink-run`, `flink-tm-health` |
+    | **S3 / RustFS** | `s3` (AWS CLI), `s3api`, `s3-web` (start, stop, status), `s3-status`, `writer-log` |
+    | **MQTT** | `mqtt-install` (instala `mosquitto-clients`), `mqtt-sub` |
+    | **Métricas y recursos** | `prom-targets`, `stack-resources` |
+    | **Docker** | `dc`, `dps` |
+    | **Ayuda** | `aliases` |
     """)
 
     st.divider()

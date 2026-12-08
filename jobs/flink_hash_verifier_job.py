@@ -14,9 +14,9 @@ Algoritmo Hash-Chain:
   · Flink mantiene el ÚLTIMO hash válido por device_id como estado.
   · Si hash_recibido ≠ SHA256(content + prev_hash_en_flink) → TAMPERING detectado.
 
-Checkpoints (reanudar tras parar el Codespace):
+Checkpoints (`pipeline-resume` tras parar el Codespace):
   · Los operadores llevan uid() estable; el estado y los offsets de Kafka se guardan cada 30 s
-    (configuración en FLINK_PROPERTIES del docker-compose) y `reanudar` restaura con `flink run -s`.
+    (configuración en FLINK_PROPERTIES del docker-compose) y `pipeline-resume` restaura con `flink run -s`.
   · Los KafkaSink son AT_LEAST_ONCE: tras restaurar puede haber mensajes duplicados en los topics.
 
 Estado Flink:

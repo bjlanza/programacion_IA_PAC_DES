@@ -98,9 +98,9 @@ source .devcontainer/init_pipeline.sh
 ```
 
 > Esto es solo la **primera vez**. Si paras y reanudas el Codespace no hace falta repetirlo: el pipeline
-> se reanuda solo (o lanza `reanudar`; `estado` muestra cómo va). Si vuelves a ejecutar `init_pipeline.sh`
+> se reanuda solo (o lanza `pipeline-resume`; `pipeline-status` muestra cómo va). Si vuelves a ejecutar `init_pipeline.sh`
 > con el pipeline ya inicializado **no purga nada**: te ofrece reanudar (Enter) o empezar de cero. El camino
-> destructivo explícito es `reset-pipeline` (borra topics, checkpoints de Flink y la cadena de hashes; pide
+> destructivo explícito es `pipeline-reset` (borra topics, checkpoints de Flink y la cadena de hashes; pide
 > escribir `SI`).
 
 Para verificar que todo está healthy:
@@ -128,7 +128,7 @@ dps                   # estado (equivale a docker compose ps)
 curl -s http://jobmanager:8081/taskmanagers | python3 -m json.tool | grep -i "id\|slots"
 
 # Jobs corriendo
-flink-list
+flink-jobs
 ```
 
 ### Paso 2 — Verificar topics Kafka
@@ -162,7 +162,7 @@ except Exception:
 ### Paso 4 — Lanzar los jobs Flink
 
 Lanzados automáticamente por `init_pipeline.sh` (con checkpoints cada 30 s). Para relanzarlos **restaurando su
-último checkpoint** usa `flink-restart` (o `reanudar`); si quieres lanzarlos a mano, sin checkpoint:
+último checkpoint** usa `flink-restart` (o `pipeline-resume`); si quieres lanzarlos a mano, sin checkpoint:
 
 ```bash
 JM=$(docker ps -qf "label=com.docker.compose.service=jobmanager")
@@ -177,7 +177,7 @@ docker exec $JM flink run -py /opt/flink/jobs/flink_hash_verifier_job.py &
 docker exec $JM flink run -py /opt/flink/jobs/flink_analytics_job.py &
 
 # Verificar los 3 jobs RUNNING
-flink-list
+flink-jobs
 ```
 
 > **Nota**: El cold path (RustFS) lo gestiona `kafka_to_rustfs.py` como proceso Python independiente,
@@ -206,7 +206,7 @@ streamlit run src/05_ui/app.py --server.port 8501
 > Si necesitas relanzarlo manualmente:
 > ```bash
 > python src/03_storage/kafka_to_rustfs.py &
-> # alias: rustfs-writer
+> # alias: writer
 > ```
 
 #### Modelo de datos del simulador
@@ -290,7 +290,7 @@ Navega por las pestañas en orden:
 
 Otras interfaces útiles (pestaña **Ports**): **Grafana** (13000, dashboards *Telemetría IoT*, *Redpanda / Kafka* y
 *Salud del pipeline*), **Prometheus** (19090, `/targets`; en terminal `prom-targets`) y esta **documentación** en
-local (8001, alias `docs`). Con `estado` ves de un vistazo contenedores, jobs, checkpoints y procesos.
+local (8001, alias `docs`). Con `pipeline-status` ves de un vistazo contenedores, jobs, checkpoints y procesos.
 
 ---
 
@@ -787,10 +787,10 @@ unified = conn.execute("""
 # El proceso arranca automáticamente con init_pipeline.sh
 # Para lanzarlo manualmente:
 python src/03_storage/kafka_to_rustfs.py &
-# alias: rustfs-writer
+# alias: writer
 
 # Ver el log
-tail -f /tmp/rustfs_writer.log
+tail -f /tmp/writer.log
 
 # Verificar archivos en RustFS (aparecen cada 60 segundos)
 python3 -c "

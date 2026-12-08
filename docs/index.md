@@ -94,7 +94,7 @@ de los datos. Proyecto docente del *Curso de Especialización en Inteligencia Ar
 
 1. En el repositorio de GitHub (botón de arriba a la derecha) pulsa **Code → Codespaces → Create codespace**.
 2. Espera a que arranque la infraestructura (Docker Compose) y ejecuta `source .devcontainer/init_pipeline.sh` la primera vez.
-   Si paras y reanudas el Codespace, el pipeline se reanuda solo (comprueba con `estado`; si hace falta, `reanudar`).
+   Si paras y reanudas el Codespace, el pipeline se reanuda solo (comprueba con `pipeline-status`; si hace falta, `pipeline-resume`).
 3. Lanza las webs con los alias `api`, `ui`, `nb` y `docs` (esta documentación, en local en el puerto 8001).
 
 !!! tip "Puertos y servicios"

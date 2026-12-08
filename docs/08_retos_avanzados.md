@@ -11,7 +11,7 @@ Requieren haber practicado los niveles [básico](06_retos_basicos.md) e [interme
 
 !!! warning "Trabaja con cuidado"
     Estas tareas tocan jobs, esquema y pruebas. Antes de probar cambios de esquema, ten claro cómo
-    volver atrás (`reset-pipeline`: borra topics, checkpoints de Flink y la cadena de hashes; o, a mano, recrear topics y reiniciar la cadena con `--reset-chain`).
+    volver atrás (`pipeline-reset`: borra topics, checkpoints de Flink y la cadena de hashes; o, a mano, recrear topics y reiniciar la cadena con `--reset-chain`).
 
 ---
 
@@ -55,7 +55,7 @@ Requieren haber practicado los niveles [básico](06_retos_basicos.md) e [interme
 - **Pasos:**
     1. Diseña un job (Table API o DataStream) que lea `sensors_clean` y calcule un *z-score* sobre una ventana deslizante por `device_id`.
     2. Publica el resultado en un topic nuevo (por ejemplo, `sensors_scored`) con `device_id`, `ts`, `temperature_c`, `score`.
-    3. Crea el topic, registra el job en `PL_JOBS` de `.devcontainer/pipeline_lib.sh` (así lo lanzan `init_pipeline.sh`, `flink-restart` y `reanudar`) y comprueba su estado (`flink-jobs`, `flink-status`).
+    3. Crea el topic, registra el job en `PL_JOBS` de `.devcontainer/pipeline_lib.sh` (así lo lanzan `init_pipeline.sh`, `flink-restart` y `pipeline-resume`) y comprueba su estado (`flink-jobs`, `flink-status`).
     4. Documenta límites: arranque en frío, varianza cero (sensor congelado), mensajes tardíos.
 - **Lo has conseguido si…** el job funciona de forma continua, ves resultados en el topic, tolera varianza cero sin dividir por cero y puedes justificar el tamaño de ventana.
 
@@ -67,7 +67,7 @@ Requieren haber practicado los niveles [básico](06_retos_basicos.md) e [interme
 `dificultad: alta · tiempo: 3 h`
 
 - **Objetivo:** razonar sobre garantías con evidencia.
-- **Pasos:** provoca un fallo controlado (`flink-restart` o `reanudar`) con el pipeline en marcha. Mide duplicados en InfluxDB y en el cold path. Propón dos diseños (idempotente y transaccional) para eliminarlos y compara coste, latencia y complejidad.
+- **Pasos:** provoca un fallo controlado (`flink-restart` o `pipeline-resume`) con el pipeline en marcha. Mide duplicados en InfluxDB y en el cold path. Propón dos diseños (idempotente y transaccional) para eliminarlos y compara coste, latencia y complejidad.
 - **Lo has conseguido si…** tus mediciones respaldan el diseño y sabes señalar los puntos del flujo donde se rompe la garantía.
 
 ### Tarea A3. Evolución de esquema: campo `humidity` de extremo a extremo
@@ -75,7 +75,7 @@ Requieren haber practicado los niveles [básico](06_retos_basicos.md) e [interme
 `dificultad: alta · tiempo: 5-6 h`
 
 - **Objetivo:** añadir un campo opcional sin romper el sistema.
-- **Pasos:** (1) añade `humidity` al simulador, (2) decide si entra en el cálculo del hash y cómo mantienes la verificación de mensajes antiguos, (3) actualiza `validators.py`, el puente, los jobs de normalización y analítica, el sink (cold path y Parquet) y la visualización, (4) amplía los tests y comprueba con `verify` y `verify-db`.
+- **Pasos:** (1) añade `humidity` al simulador, (2) decide si entra en el cálculo del hash y cómo mantienes la verificación de mensajes antiguos, (3) actualiza `validators.py`, el puente, los jobs de normalización y analítica, el sink (cold path y Parquet) y la visualización, (4) amplía los tests y comprueba con `pipeline-verify` y `pipeline-verify-db`.
 - **Lo has conseguido si…** los mensajes antiguos y nuevos conviven, ves crecer `sensors_verified` y los tests cubren ambos formatos.
 
 ### Tarea A4. Detector de anomalías evaluado con ground truth
@@ -111,7 +111,7 @@ Requieren haber practicado los niveles [básico](06_retos_basicos.md) e [interme
 `dificultad: media · tiempo: 3 h`
 
 - **Objetivo:** medir y dimensionar.
-- **Pasos:** con el pipeline en régimen, ejecuta `resources`, `tm-health` y consulta los límites de memoria de `docker-compose.yml`. Mide durante 15 minutos el consumo de cada contenedor. Identifica los tres mayores consumidores, propón límites razonables y estima qué tamaño de máquina (núcleos/RAM) hace falta para 5, 50 y 500 máquinas simuladas.
+- **Pasos:** con el pipeline en régimen, ejecuta `stack-resources`, `flink-tm-health` y consulta los límites de memoria de `docker-compose.yml`. Mide durante 15 minutos el consumo de cada contenedor. Identifica los tres mayores consumidores, propón límites razonables y estima qué tamaño de máquina (núcleos/RAM) hace falta para 5, 50 y 500 máquinas simuladas.
 - **Lo has conseguido si…** tienes mediciones reales, distingues reserva de uso y sabes razonar la extrapolación.
 
 ### Tarea A8. Revisión de seguridad
@@ -135,7 +135,7 @@ Requieren haber practicado los niveles [básico](06_retos_basicos.md) e [interme
 `dificultad: media-alta · tiempo: 3 h`
 
 - **Objetivo:** proteger el comportamiento clave del pipeline con pruebas automáticas que se ejecutan en tu terminal.
-- **Pasos:** crea en `tests/` un fichero nuevo (por ejemplo, `test_invariantes.py`) con pruebas que no necesiten servicios: (1) una cadena hash generada con `src/processing/hash_chain.py` verifica y deja de hacerlo si alteras un mensaje intermedio, (2) el simulador respeta rangos físicos plausibles de temperatura en una ejecución con semilla fija, (3) la misma semilla produce la misma secuencia. Usa `pytest.mark.parametrize` para varias semillas y ejecuta `python -m uv run pytest tests/test_invariantes.py -q`; después lanza toda la suite junto a los tests existentes.
+- **Pasos:** crea en `tests/` un fichero nuevo (por ejemplo, `test_invariantes.py`) con pruebas que no necesiten servicios: (1) una cadena hash generada con `src/processing/hash_chain.py` verifica y deja de hacerlo si alteras un mensaje intermedio, (2) el simulador respeta rangos físicos plausibles de temperatura en una ejecución con semilla fija, (3) la misma semilla produce la misma secuencia. Usa `pytest.mark.parametrize` para varias semillas y ejecuta `uv run pytest tests/test_invariantes.py -q`; después lanza toda la suite junto a los tests existentes.
 - **Lo has conseguido si…** las pruebas pasan en verde, fallan cuando rompes a propósito el código que protegen y distingues claramente las pruebas puras de las que requieren el stack (Kafka, InfluxDB, RustFS).
 
 ??? tip "Pista"

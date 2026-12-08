@@ -7,8 +7,8 @@
 #           restaurándolo desde su último checkpoint (offsets Kafka + estado del hash
 #           verifier) o de cero si no hay ninguno, (4) decide qué hacer con la cadena de
 #           hashes del simulador, (5) relanza los procesos Python en background (bridge,
-#           rustfs-writer y los de .state/procesos) y (6) imprime un resumen.
-# Uso:      reanudar [--sin-procesos] [--dry-run]    (alias `resume` equivalente)
+#           writer y los de .state/procesos) y (6) imprime un resumen.
+# Uso:      pipeline-resume [--sin-procesos] [--dry-run]
 #           bash .devcontainer/resume_pipeline.sh [--sin-procesos] [--dry-run]
 #           Lo lanza solo postStartCommand si existe .state/pipeline_inicializado
 #           (log en .state/reanudar.log).
@@ -84,7 +84,7 @@ for entry in "${PL_JOBS[@]}"; do
   sleep 4
 done
 if (( ${#SUBMITTED[@]} > 0 )) && [[ "${PL_DRY_RUN}" != "1" ]]; then
-  pl_wait_jobs_running 120 "${SUBMITTED[@]}" || pl_warn "Algún job no llegó a RUNNING: revisa 'estado' y 'flink-logs'"
+  pl_wait_jobs_running 120 "${SUBMITTED[@]}" || pl_warn "Algún job no llegó a RUNNING: revisa 'pipeline-status' y 'flink-logs'"
 fi
 
 # ── 4. Cadena de hashes del simulador ───────────────────────
@@ -120,7 +120,7 @@ declare -A PROC_STATUS=()
 if [[ "${SIN_PROCESOS}" == "1" ]]; then
   pl_info "--sin-procesos: no se relanza nada"
 else
-  # Unión de los registrados en .state/procesos y los por defecto (bridge, rustfs-writer)
+  # Unión de los registrados en .state/procesos y los por defecto (bridge, writer)
   ALL_PROCS=()
   for entry in "${PL_DEFAULT_PROCS[@]}"; do
     IFS='|' read -r pname plog pcmd <<< "${entry}"
@@ -162,8 +162,8 @@ echo ""
 echo "  Cadena de hashes: ${CHAIN_NOTE}"
 echo ""
 echo "  Siguientes pasos:"
-echo "    · estado       → comprueba jobs, checkpoints y procesos"
-echo "    · sim          → arranca el simulador (si no estaba corriendo)"
+echo "    · pipeline-status → comprueba jobs, checkpoints y procesos"
+echo "    · sim             → arranca el simulador (si no estaba corriendo)"
 echo "    · Hay duplicados puntuales tras reanudar (Kafka sink at-least-once): es normal."
-echo "    · Si algo no cuadra: reset-pipeline (borra topics y estado, empieza de cero)"
+echo "    · Si algo no cuadra: pipeline-reset (borra topics y estado, empieza de cero)"
 echo ""

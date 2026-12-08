@@ -6,7 +6,7 @@
 #           topic de Redpanda, la hash-chain (sensors_verified / sensors_invalid),
 #           los datos de InfluxDB (machine_stats), los ficheros del cold path en
 #           RustFS (JSON y Parquet) y la API FastAPI.
-# Uso:      bash tests/verify_pipeline.sh   (alias `verify` en el devcontainer, con el
+# Uso:      bash tests/verify_pipeline.sh   (alias `pipeline-verify` en el devcontainer, con el
 #           pipeline levantado)
 # Variables: ninguna propia; usa el venv .venv si existe y los contenedores Docker
 #           (redpanda, jobmanager) resueltos por etiqueta de docker compose.

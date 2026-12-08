@@ -23,7 +23,7 @@ Responde con tus palabras y, cuando se pida, con evidencia del sistema en marcha
 
 1. **Puertos duales.** Mosquitto escucha en el puerto 1883 dentro de la red Docker y en el 11883 en el host. ¿Por qué hay dos números y cuál usa cada componente del pipeline?
 2. **Quién habla con quién.** Dibuja (a mano o con texto) el camino de una lectura desde el simulador hasta Grafana nombrando cada servicio y cada topic por el que pasa.
-3. **Contenedor o proceso.** De esta lista, indica qué corre como contenedor y qué como proceso Python en el workspace: Redpanda, `sim`, Flink JobManager, `bridge`, FastAPI, `rustfs-writer`.
+3. **Contenedor o proceso.** De esta lista, indica qué corre como contenedor y qué como proceso Python en el workspace: Redpanda, `sim`, Flink JobManager, `bridge`, FastAPI, `writer`.
 4. **Consolas web.** ¿Qué puedes ver en la Redpanda Console, en la Flink UI y en la consola de RustFS que no puedas ver en Grafana?
 5. **Alias frente a comando.** ¿Qué ventaja tiene usar `dc ps` o `dps` frente a `docker ps`? Pista: piensa en el nombre del proyecto compose.
 
@@ -59,7 +59,7 @@ Cada tarea indica **objetivo**, **pasos** y **Lo has conseguido si…**, una com
 
 - **Objetivo:** reconocer los servicios del stack y sus puertos.
 - **Pasos:**
-    1. Ejecuta `dps` y `resources`.
+    1. Ejecuta `dps` y `stack-resources`.
     2. Abre en el navegador Redpanda Console, Flink UI, Grafana, Prometheus y la consola de RustFS (pestaña **Ports** del Codespace).
     3. Completa una tabla: servicio, puerto host, puerto contenedor, para qué sirve.
 - **Lo has conseguido si…** tu tabla incluye todos los servicios de la [ficha técnica](02_ficha_tecnica.md) con sus puertos correctos.
@@ -110,8 +110,8 @@ Cada tarea indica **objetivo**, **pasos** y **Lo has conseguido si…**, una com
 `dificultad: baja · tiempo: 25 min`
 
 - **Objetivo:** localizar ficheros y entender el particionado.
-- **Pasos:** `rustfs-status`, `s3 ls s3://datalake/ --recursive` y abre `s3web start` para verlo en el navegador. Cuenta ficheros y tamaño por hora.
-- **Lo has conseguido si…** identificas cada nivel de la ruta en `s3web` y qué proceso escribe los ficheros.
+- **Pasos:** `s3-status`, `s3 ls s3://datalake/ --recursive` y abre `s3-web start` para verlo en el navegador. Cuenta ficheros y tamaño por hora.
+- **Lo has conseguido si…** identificas cada nivel de la ruta en `s3-web` y qué proceso escribe los ficheros.
 
 ### Tarea B7. Primeras consultas SQL con DuckDB
 
@@ -129,7 +129,7 @@ Cada tarea indica **objetivo**, **pasos** y **Lo has conseguido si…**, una com
 `dificultad: baja-media · tiempo: 30 min`
 
 - **Objetivo:** adquirir el hábito de leer logs antes de preguntar.
-- **Pasos:** ejecuta `flink-status`, `flink-logs`, `rustfs-log` y `dc logs grafana`. Apaga el puente (`Ctrl+C` en `bridge`) un minuto y observa qué cambia en la Redpanda Console, en Grafana y en los logs. Vuelve a lanzarlo.
+- **Pasos:** ejecuta `flink-status`, `flink-logs`, `writer-log` y `dc logs grafana`. Apaga el puente (`Ctrl+C` en `bridge`) un minuto y observa qué cambia en la Redpanda Console, en Grafana y en los logs. Vuelve a lanzarlo.
 - **Lo has conseguido si…** puedes relacionar la causa con los síntomas que ves en los distintos servicios.
 
 ### Tarea B9. Recorrer el dashboard

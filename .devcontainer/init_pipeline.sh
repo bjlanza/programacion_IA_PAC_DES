@@ -5,14 +5,14 @@
 # Qué hace: (1) recrea los topics Kafka de Redpanda, (2) crea el bucket de RustFS y
 #           purga datos con esquema antiguo, (3) cancela los jobs Flink anteriores, borra
 #           sus checkpoints y lanza los 3 jobs nuevos (normalización, hash-chain,
-#           analítica) con su directorio de checkpoints, (4) arranca rustfs-writer
+#           analítica) con su directorio de checkpoints, (4) arranca el writer
 #           (cold path), (5) escribe .state/pipeline_inicializado, instala opcionalmente el
-#           AWS CLI (setup_s3_cli.sh) y define los aliases (sim, ui, reanudar, estado, ...).
+#           AWS CLI (setup_s3_cli.sh) y define los aliases (sim, ui, pipeline-resume, ...).
 #           Si el pipeline YA estaba inicializado NO purga nada por sorpresa: pregunta si se
 #           quiere reanudar (opción por defecto, no borra datos) o reiniciar de cero.
 # Uso:      source .devcontainer/init_pipeline.sh            (primera vez; con `source`
-#           para que los aliases queden activos en la shell)
-#           reset-pipeline [--yes]   (alias de `source ... init_pipeline.sh --reset`: borra
+#           para que los aliases queden activos en la shell; después: `pipeline-init`)
+#           pipeline-reset [--yes]   (alias de `source ... init_pipeline.sh --reset`: borra
 #           topics, checkpoints y cadena, pide escribir SI salvo con --yes)
 # Variables: SIM_CHAIN_STATE (cadena de hashes del simulador; por defecto
 #           .state/sim_chain_state.json en la raíz del repo)
@@ -37,7 +37,7 @@ done
 if [[ "${_INIT_RESET}" == "1" ]]; then
   _INIT_MODE="init"
   if [[ "${_INIT_YES}" != "1" ]]; then
-    echo -e "${YELLOW}⚠️  reset-pipeline BORRA los topics Kafka, los checkpoints de Flink y la cadena de hashes.${NC}"
+    echo -e "${YELLOW}⚠️  pipeline-reset BORRA los topics Kafka, los checkpoints de Flink y la cadena de hashes.${NC}"
     echo "    (InfluxDB y el datalake de RustFS no se tocan.)"
     read -r -p "    ¿Seguro? escribe SI para continuar: " _ANS
     if [[ "${_ANS}" != "SI" ]]; then
@@ -97,15 +97,15 @@ _ip_full_init() {
       names+=("${name}")
       sleep 4
     done
-    pl_wait_jobs_running 90 "${names[@]}" || echo -e "    ${YELLOW}⚠️  Timeout — verifica con: estado${NC}"
+    pl_wait_jobs_running 90 "${names[@]}" || echo -e "    ${YELLOW}⚠️  Timeout — verifica con: pipeline-status${NC}"
   else
     echo -e "    ${YELLOW}⚠️  jobmanager no encontrado${NC}"
   fi
 
   # ── 4. RustFS writer (cold path) ───────────────────────────
   echo ""
-  echo ">>> [4/4] Arrancando rustfs-writer (cold path)..."
-  pl_proc_start_default rustfs-writer || true
+  echo ">>> [4/4] Arrancando writer (cold path)..."
+  pl_proc_start_default writer || true
 
   pl_mark_initialized
 }
@@ -135,18 +135,65 @@ fi
 cat >> "${BASHRC}" << 'BASHRC_EOF'
 
 # === ILERNA PAC DES helpers ===
-jm()  { docker ps -qf "label=com.docker.compose.service=jobmanager"; }
-rp()  { docker ps -qf "label=com.docker.compose.service=redpanda";   }
-
+# Helpers internos (prefijo _): no son comandos para el alumno
+_jm() { docker ps -qf "label=com.docker.compose.service=jobmanager"; }
+_rp() { docker ps -qf "label=com.docker.compose.service=redpanda";   }
 # Proyecto compose del Codespace (Codespaces le pone nombre propio y el compose está en
 # .devcontainer/, por eso "docker compose ps" a secas no encuentra nada).
-compose-project() { docker inspect -f '{{index .Config.Labels "com.docker.compose.project"}}' "$(docker ps -qf 'label=com.docker.compose.service=workspace' | head -1)" 2>/dev/null; }
-dc()  { docker compose -p "$(compose-project)" "$@"; }
-dps() { docker ps -a --filter "label=com.docker.compose.project=$(compose-project)" --format 'table {{.Label "com.docker.compose.service"}}\t{{.Status}}\t{{.Ports}}'; }
+_compose_project() { docker inspect -f '{{index .Config.Labels "com.docker.compose.project"}}' "$(docker ps -qf 'label=com.docker.compose.service=workspace' | head -1)" 2>/dev/null; }
 
-flink-run()  { docker exec "$(jm)" flink run "$@"; }
-flink-list() { curl -s http://jobmanager:8081/jobs | python3 -m json.tool; }
-flink-jobs() { curl -s http://jobmanager:8081/jobs/overview | python3 -c "import sys,json; [print(j['jid'][:8], j['state'], j['name'][:60]) for j in json.load(sys.stdin)['jobs'] if j['state'] not in ('CANCELED','FAILED','FINISHED')]"; }
+# ── Docker ──
+dc()  { docker compose -p "$(_compose_project)" "$@"; }
+dps() { docker ps -a --filter "label=com.docker.compose.project=$(_compose_project)" --format 'table {{.Label "com.docker.compose.service"}}\t{{.Status}}\t{{.Ports}}'; }
+
+# ── Pipeline: init / resume / status / reset / verify / stop ──
+# Inicializa el pipeline (con `source` para que los aliases queden activos en la shell)
+alias pipeline-init='source /workspaces/programacion_IA_PAC_DES/.devcontainer/init_pipeline.sh'
+# Tras parar/reanudar el Codespace (no borra datos) y panel de estado de todo el pipeline
+alias pipeline-resume='bash /workspaces/programacion_IA_PAC_DES/.devcontainer/resume_pipeline.sh'
+alias pipeline-status='bash /workspaces/programacion_IA_PAC_DES/.devcontainer/estado_pipeline.sh'
+# DESTRUCTIVO: topics + checkpoints + cadena de hashes; pide escribir SI (o usa --yes)
+alias pipeline-reset='source /workspaces/programacion_IA_PAC_DES/.devcontainer/init_pipeline.sh --reset'
+alias pipeline-verify='bash /workspaces/programacion_IA_PAC_DES/tests/verify_pipeline.sh'
+alias pipeline-verify-db='python /workspaces/programacion_IA_PAC_DES/tests/test_databases.py'
+# Detiene procesos en background registrados en .state/procesos (bridge, writer, ...)
+pipeline-stop() {
+  source /workspaces/programacion_IA_PAC_DES/.devcontainer/pipeline_lib.sh
+  local n
+  if [[ $# -eq 0 ]]; then echo "Uso: pipeline-stop <proceso>|all   (registrados: $(pl_proc_names | tr '\n' ' '))"; return 0; fi
+  if [[ "$1" == "all" ]]; then pl_proc_stop_all; echo "Procesos detenidos"; return 0; fi
+  for n in "$@"; do pl_proc_stop "${n}" && echo "${n} detenido"; done
+}
+
+# ── Lanzadores ──
+# bridge y writer: si ya corren en background (p. ej. relanzados por `pipeline-resume`) no
+# se duplican (un segundo bridge duplicaría mensajes en sensors_raw).
+_bg_guard() {
+  source /workspaces/programacion_IA_PAC_DES/.devcontainer/pipeline_lib.sh
+  if pl_proc_alive "$1" "$2"; then
+    echo "$1 ya está corriendo (background). Log: $(pl_proc_field "$1" 2). Para pararlo: pipeline-stop $1"
+    return 1
+  fi
+}
+bridge() { _bg_guard bridge "python src/01_ingestion/mqtt_to_redpanda_bridge.py" || return 0; python src/01_ingestion/mqtt_to_redpanda_bridge.py "$@"; }
+writer() { _bg_guard writer "python src/03_storage/kafka_to_rustfs.py" || return 0; python src/03_storage/kafka_to_rustfs.py "$@"; }
+alias sim='python src/01_ingestion/sensor_simulator.py --machines 5 --fault-rate 0.1'
+alias compact='python src/03_storage/compact_to_parquet.py'
+alias api='uvicorn src.api.main:app --host 0.0.0.0 --port 8000 --reload'
+alias ui='streamlit run src/05_ui/app.py --server.port 8501'
+# docs: enlaza la web con el repositorio de este Codespace (GITHUB_REPOSITORY), sea cual sea
+docs() { (
+  if [ -n "${GITHUB_REPOSITORY:-}" ]; then
+    export REPO_NAME="${GITHUB_REPOSITORY}" REPO_URL="${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY}" EDIT_URI="edit/main/docs/"
+  fi
+  NO_MKDOCS_2_WARNING=1 DISABLE_MKDOCS_2_WARNING=true mkdocs serve -a 0.0.0.0:8001 "$@"
+); }
+alias nb='jupyter lab --ip=0.0.0.0 --port=8888 --no-browser --ServerApp.token="" --ServerApp.password="" --NotebookApp.token="" --NotebookApp.password=""'
+
+# ── Flink ──
+flink-run() { docker exec "$(_jm)" flink run "$@"; }
+# Jobs activos; con --all, todos (también CANCELED/FAILED/FINISHED)
+flink-jobs() { curl -s http://jobmanager:8081/jobs/overview | ALL="${1:-}" python3 -c "import sys,json,os; [print(j['jid'][:8], j['state'], j['name'][:60]) for j in json.load(sys.stdin)['jobs'] if os.environ['ALL']=='--all' or j['state'] not in ('CANCELED','FAILED','FINISHED')]"; }
 flink-status() {
   echo "=== Jobs activos ==="
   curl -s http://jobmanager:8081/jobs/overview | python3 -c "
@@ -166,14 +213,18 @@ for t in tms:
 print(f'  Total TMs: {len(tms)}')
 "
 }
+# Logs de los jobs definidos en PL_JOBS (pipeline_lib.sh)
 flink-logs() {
-  for JOB in flink_normalization_job flink_hash_verifier_job flink_analytics_job; do
-    echo "=== ${JOB} ==="
-    docker exec "$(jm)" bash -c "tail -20 /tmp/${JOB}.log 2>/dev/null || echo '  (sin log)'"
+  source /workspaces/programacion_IA_PAC_DES/.devcontainer/pipeline_lib.sh
+  local entry script name
+  for entry in "${PL_JOBS[@]}"; do
+    IFS='|' read -r _ script name <<< "${entry}"
+    echo "=== ${name} ==="
+    docker exec "$(_jm)" bash -c "tail -20 /tmp/${script%.py}.log 2>/dev/null || echo '  (sin log)'"
     echo ""
   done
 }
-tm-health() {
+flink-tm-health() {
   TM_ID="$(docker ps -qf 'label=com.docker.compose.service=taskmanager' | head -1)"
   if [[ -n "${TM_ID}" ]]; then
     docker inspect "${TM_ID}" --format='  Restarts={{.State.RestartCount}}  OOM={{.State.OOMKilled}}  Status={{.State.Status}}'
@@ -192,48 +243,25 @@ flink-restart() {
   flink-jobs
 }
 
-# Reanudar tras parar/reanudar el Codespace (no borra datos) y estado de todo el pipeline
-alias reanudar='bash /workspaces/programacion_IA_PAC_DES/.devcontainer/resume_pipeline.sh'
-alias resume='bash /workspaces/programacion_IA_PAC_DES/.devcontainer/resume_pipeline.sh'
-alias estado='bash /workspaces/programacion_IA_PAC_DES/.devcontainer/estado_pipeline.sh'
-# DESTRUCTIVO: topics + checkpoints + cadena de hashes; pide escribir SI (o usa --yes)
-alias reset-pipeline='source /workspaces/programacion_IA_PAC_DES/.devcontainer/init_pipeline.sh --reset'
-# Detiene procesos en background registrados en .state/procesos (bridge, rustfs-writer, ...)
-procesos-parar() {
-  source /workspaces/programacion_IA_PAC_DES/.devcontainer/pipeline_lib.sh
-  local n
-  if [[ $# -eq 0 ]]; then echo "Uso: procesos-parar <nombre>|todos   (registrados: $(pl_proc_names | tr '\n' ' '))"; return 0; fi
-  if [[ "$1" == "todos" ]]; then pl_proc_stop_all; echo "Procesos detenidos"; return 0; fi
-  for n in "$@"; do pl_proc_stop "${n}" && echo "${n} detenido"; done
-}
-# bridge y rustfs-writer: si ya corren en background (p. ej. relanzados por `reanudar`) no
-# se duplican (un segundo bridge duplicaría mensajes en sensors_raw).
-_bg_guard() {
-  source /workspaces/programacion_IA_PAC_DES/.devcontainer/pipeline_lib.sh
-  if pl_proc_alive "$1" "$2"; then
-    echo "$1 ya está corriendo (background). Log: $(pl_proc_field "$1" 2). Para pararlo: procesos-parar $1"
-    return 1
-  fi
-}
-bridge() { _bg_guard bridge "python src/01_ingestion/mqtt_to_redpanda_bridge.py" || return 0; python src/01_ingestion/mqtt_to_redpanda_bridge.py "$@"; }
-rustfs-writer() { _bg_guard rustfs-writer "python src/03_storage/kafka_to_rustfs.py" || return 0; python src/03_storage/kafka_to_rustfs.py "$@"; }
+# ── S3 / RustFS (las funciones `s3` y `s3api` las añade setup_s3_cli.sh) ──
+alias s3-web='bash /workspaces/programacion_IA_PAC_DES/.devcontainer/s3web.sh'
+alias s3-status='pgrep -fa kafka_to_rustfs && tail -20 /tmp/writer.log || echo "writer NO está corriendo. Lanza: writer &"'
+alias writer-log='tail -f /tmp/writer.log'
 
-alias sim='python src/01_ingestion/sensor_simulator.py --machines 5 --fault-rate 0.1'
-alias rustfs-status='pgrep -fa kafka_to_rustfs && tail -20 /tmp/rustfs_writer.log || echo "rustfs-writer NO está corriendo. Lanza: rustfs-writer &"'
-alias rustfs-log='tail -f /tmp/rustfs_writer.log'
-alias compact='python src/03_storage/compact_to_parquet.py'
-alias s3web='bash /workspaces/programacion_IA_PAC_DES/.devcontainer/s3web.sh'
-alias api='uvicorn src.api.main:app --host 0.0.0.0 --port 8000 --reload'
-alias ui='streamlit run src/05_ui/app.py --server.port 8501'
-# docs: enlaza la web con el repositorio de este Codespace (GITHUB_REPOSITORY), sea cual sea
-docs() { (
-  if [ -n "${GITHUB_REPOSITORY:-}" ]; then
-    export REPO_NAME="${GITHUB_REPOSITORY}" REPO_URL="${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY}" EDIT_URI="edit/main/docs/"
-  fi
-  NO_MKDOCS_2_WARNING=1 DISABLE_MKDOCS_2_WARNING=true mkdocs serve -a 0.0.0.0:8001 "$@"
-); }
-alias nb='jupyter lab --ip=0.0.0.0 --port=8888 --no-browser --ServerApp.token="" --ServerApp.password="" --NotebookApp.token="" --NotebookApp.password=""'
-resources() {
+# ── MQTT ──
+alias mqtt-install='sudo apt-get update -qq && sudo apt-get install -y mosquitto-clients'
+alias mqtt-sub='mosquitto_sub -h mosquitto -p 1883 -t "sensors/telemetry" -v'
+
+# ── Métricas y recursos ──
+prom-targets() {
+  # Resumen de los targets de Prometheus: estado (up/down), job y error si lo hay
+  curl -sf http://prometheus:9090/api/v1/targets | python -c "
+import sys, json
+for t in json.load(sys.stdin)['data']['activeTargets']:
+    print(f\"{t['health']:<5} {t['labels']['job']:<18} {t['scrapeUrl']}  {t['lastError']}\")
+" || echo "Prometheus no responde en prometheus:9090 (dc ps prometheus)"
+}
+stack-resources() {
   echo "=== Host (Codespaces) ==="
   echo "CPU:  $(nproc) cores  |  Load: $(cut -d' ' -f1-3 /proc/loadavg)"
   echo "RAM:  $(free -h | awk '/^Mem/{print $3 " used / " $2 " total"}')"
@@ -243,54 +271,62 @@ resources() {
   docker stats --no-stream --format "table {{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}" 2>/dev/null | \
     sed 's/programacion_ia_pac_des_devcontainer-//g' | sed 's/-1//g'
 }
-alias mqtt-install='sudo apt-get update -qq && sudo apt-get install -y mosquitto-clients'
-alias mqtt-sub='mosquitto_sub -h mosquitto -p 1883 -t "sensors/telemetry" -v'
-prom-targets() {
-  # Resumen de los targets de Prometheus: estado (up/down), job y error si lo hay
-  curl -sf http://prometheus:9090/api/v1/targets | python -c "
-import sys, json
-for t in json.load(sys.stdin)['data']['activeTargets']:
-    print(f\"{t['health']:<5} {t['labels']['job']:<18} {t['scrapeUrl']}  {t['lastError']}\")
-" || echo "Prometheus no responde en prometheus:9090 (dc ps prometheus)"
-}
-alias verify='bash /workspaces/programacion_IA_PAC_DES/tests/verify_pipeline.sh'
-alias verify-db='python /workspaces/programacion_IA_PAC_DES/tests/test_databases.py'
+
+# ── Ayuda ──
 alias aliases='echo "
-  sim            → Simulador de sensores (5 máquinas, fault-rate 0.1)
-  bridge         → Puente MQTT → Redpanda
-  rustfs-writer  → Cold path: kafka_to_rustfs.py (lanzar en background: rustfs-writer &)
-  rustfs-status  → Verifica si rustfs-writer está corriendo + últimas líneas de log
-  rustfs-log     → Sigue el log de rustfs-writer en tiempo real
-  compact        → Capa batch: compacta NDJSON → Parquet (compact [--day YYYY-MM-DD] [--dry-run]; ver con: s3 ls s3://datalake/parquet/ --recursive)
-  s3             → AWS CLI contra RustFS (ej.: s3 ls s3://datalake/ --recursive)
-  s3web          → Cliente web S3 en :19002 (s3web start|stop|status)
-  dps            → Estado de los contenedores del compose (equivale a docker compose ps)
-  dc             → docker compose del proyecto (ej.: dc ps, dc logs grafana, dc restart grafana)
-  api            → FastAPI en :8000
-  ui             → Streamlit dashboard en :8501
-  docs           → Documentación web (MkDocs) en :8001
-  nb             → JupyterLab en :8888
-  flink-run      → flink run dentro del jobmanager
-  flink-list     → Lista jobs Flink (JSON raw)
-  flink-jobs     → Lista jobs activos con nombre y estado
-  flink-status   → Resumen de jobs + TaskManagers y slots
-  flink-logs     → Últimas 20 líneas de cada log de job
-  flink-restart  → Cancela y relanza los 3 jobs Flink restaurando su último checkpoint
-  tm-health      → Restarts, OOM y recursos del TaskManager
-  resources      → CPU, RAM, disco y stats de contenedores
-  prom-targets   → Estado de los targets de Prometheus (UI en :19090/targets)
-  verify         → Verificación completa del pipeline
-  mqtt-sub       → Suscribe a sensors/telemetry
-  reanudar       → Tras parar/reanudar el Codespace: relanza jobs (desde checkpoint) y procesos, SIN borrar datos (--sin-procesos, --dry-run)
-  resume         → Sinónimo de reanudar
-  estado         → Panel: contenedores, jobs, checkpoints, procesos, topics y qué hacer ahora
-  reset-pipeline → DESTRUCTIVO: borra topics, checkpoints y cadena y reinicia de cero (pide SI; --yes)
-  procesos-parar → Detiene procesos en background (procesos-parar bridge | todos)
-  aliases        → Muestra esta ayuda
+  Lanzadores
+    sim                  Simulador de sensores (5 máquinas, fault-rate 0.1)
+    bridge               Puente MQTT → Redpanda
+    writer               Cold path: kafka_to_rustfs.py (en background: writer &)
+    api                  FastAPI en :8000
+    ui                   Streamlit dashboard en :8501
+    nb                   JupyterLab en :8888
+    docs                 Documentación web (MkDocs) en :8001
+    compact              Capa batch: NDJSON → Parquet (compact [--day YYYY-MM-DD] [--dry-run])
+
+  Pipeline
+    pipeline-init        Inicializa el pipeline la primera vez (topics, bucket, jobs Flink, writer)
+    pipeline-resume      Tras parar/reanudar el Codespace: relanza jobs (desde checkpoint) y procesos, SIN borrar datos (--sin-procesos, --dry-run)
+    pipeline-status      Panel: contenedores, jobs, checkpoints, procesos, topics y qué hacer ahora
+    pipeline-reset       DESTRUCTIVO: borra topics, checkpoints y cadena y reinicia de cero (pide SI; --yes)
+    pipeline-verify      Verificación completa del pipeline
+    pipeline-verify-db   Verificación de bases de datos y Grafana
+    pipeline-stop        Detiene procesos en background (pipeline-stop bridge | writer | all)
+
+  Flink
+    flink-jobs           Jobs activos con nombre y estado (flink-jobs --all: todos)
+    flink-status         Resumen de jobs + TaskManagers y slots
+    flink-logs           Últimas 20 líneas del log de cada job
+    flink-restart        Cancela y relanza los 3 jobs restaurando su último checkpoint
+    flink-run            flink run dentro del jobmanager
+    flink-tm-health      Restarts, OOM y recursos del TaskManager
+
+  S3 / RustFS
+    s3                   AWS CLI contra RustFS (ej.: s3 ls s3://datalake/ --recursive)
+    s3api                AWS CLI s3api contra RustFS (ej.: s3api list-buckets)
+    s3-web               Cliente web S3 en :19002 (s3-web start|stop|status)
+    s3-status            Comprueba si el writer está corriendo + últimas líneas de su log
+    writer-log           Sigue el log del writer en tiempo real
+
+  MQTT
+    mqtt-install         Instala mosquitto-clients
+    mqtt-sub             Suscribe a sensors/telemetry
+
+  Métricas y recursos
+    prom-targets         Estado de los targets de Prometheus (UI en :19090/targets)
+    stack-resources      CPU, RAM, disco y stats de contenedores
+
+  Docker
+    dc                   docker compose del proyecto (ej.: dc ps, dc logs grafana, dc restart grafana)
+    dps                  Estado de los contenedores del compose
+
+  Ayuda
+    aliases              Muestra esta ayuda
 "'
 # === fin ILERNA PAC DES helpers ===
 BASHRC_EOF
 echo -e "    ${GREEN}✅ Aliases de desarrollo añadidos a ~/.bashrc${NC}"
+echo "    (si vienes de una versión anterior con otros nombres: abre una terminal nueva o ejecuta 'exec bash')"
 
 # Cargar aliases en el shell actual (funciona si el script se ejecuta con 'source')
 # shellcheck disable=SC1090
@@ -315,7 +351,15 @@ echo    "║  ⚪ Jupyter           → http://localhost:8888       ║"
 echo "╚══════════════════════════════════════════════════════╝"
 echo ""
 if pl_is_initialized; then
-  echo "    Tras parar/reanudar el Codespace: la reanudación es automática (log: .state/reanudar.log). Comprueba con: estado"
+  echo "    Tras parar/reanudar el Codespace: la reanudación es automática (log: .state/reanudar.log). Comprueba con: pipeline-status"
 fi
-echo "    Aliases disponibles: reanudar | estado | reset-pipeline | sim | bridge | rustfs-writer | rustfs-status | rustfs-log | compact | s3 | s3web | dps | dc | api | ui | docs | nb | flink-run | flink-list | flink-jobs | flink-restart | mqtt-sub | prom-targets | verify | aliases"
+echo "    Comandos (detalle: aliases):"
+echo "      Lanzadores  sim | bridge | writer | api | ui | nb | docs | compact"
+echo "      Pipeline    pipeline-init | pipeline-resume | pipeline-status | pipeline-reset | pipeline-verify | pipeline-verify-db | pipeline-stop"
+echo "      Flink       flink-jobs | flink-status | flink-logs | flink-restart | flink-run | flink-tm-health"
+echo "      S3/RustFS   s3 | s3api | s3-web | s3-status | writer-log"
+echo "      MQTT        mqtt-install | mqtt-sub"
+echo "      Métricas    prom-targets | stack-resources"
+echo "      Docker      dc | dps"
+echo "      Ayuda       aliases"
 echo ""

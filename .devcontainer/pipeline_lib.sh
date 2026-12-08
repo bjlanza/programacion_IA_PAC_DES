@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ─────────────────────────────────────────────
-# pipeline_lib.sh — Funciones compartidas de init/reanudar/estado/reset del pipeline
+# pipeline_lib.sh — Funciones compartidas de init/resume/status/reset del pipeline
 #
 # Qué hace: biblioteca (sin efectos al cargarla) con las funciones comunes: localizar
 #           contenedores, listar/lanzar/cancelar jobs Flink por nombre, buscar el último
@@ -38,7 +38,7 @@ PL_JOBS=(
 # Procesos Python en background que gestionamos: "nombre|log|comando" (se ejecutan desde PL_ROOT)
 PL_DEFAULT_PROCS=(
   "bridge|/tmp/bridge.log|python src/01_ingestion/mqtt_to_redpanda_bridge.py"
-  "rustfs-writer|/tmp/rustfs_writer.log|python src/03_storage/kafka_to_rustfs.py"
+  "writer|/tmp/writer.log|python src/03_storage/kafka_to_rustfs.py"
 )
 
 PL_GREEN="\033[0;32m"; PL_YELLOW="\033[1;33m"; PL_RED="\033[0;31m"; PL_CYAN="\033[0;36m"; PL_NC="\033[0m"
@@ -65,7 +65,19 @@ pl_activate_venv() {
   fi
 }
 
-pl_state_init() { mkdir -p "${PL_STATE_DIR}" "${PL_PID_DIR}"; }
+pl_state_init() { mkdir -p "${PL_STATE_DIR}" "${PL_PID_DIR}"; _pl_proc_migrate; }
+
+# Migración única del registro de procesos de versiones anteriores: el proceso del cold
+# path se llamaba "rustfs-writer" y ahora es "writer" (mismo nombre que su lanzador).
+_pl_proc_migrate() {
+  if [[ -f "${PL_PROC_REGISTRY}" ]] && grep -q $'^rustfs-writer\t' "${PL_PROC_REGISTRY}"; then
+    sed -i -e 's#^rustfs-writer\t/tmp/rustfs_writer.log\t#writer\t/tmp/writer.log\t#' \
+           -e 's#^rustfs-writer\t#writer\t#' "${PL_PROC_REGISTRY}"
+  fi
+  if [[ -f "${PL_PID_DIR}/rustfs-writer.pid" ]]; then
+    mv -f "${PL_PID_DIR}/rustfs-writer.pid" "${PL_PID_DIR}/writer.pid"
+  fi
+}
 
 # ── Contenedores ────────────────────────────────────────────
 pl_cid() { docker ps -qf "label=com.docker.compose.service=$1" 2>/dev/null | head -1; }
@@ -128,7 +140,7 @@ pl_ensure_topics() {
   done
 }
 
-# DESTRUCTIVO: borra y recrea los topics (solo init_pipeline / reset-pipeline)
+# DESTRUCTIVO: borra y recrea los topics (solo init_pipeline / pipeline-reset)
 pl_recreate_topics() {
   local id t; id="$(pl_rp_id)"
   [[ -n "${id}" ]] || { pl_warn "Redpanda no encontrado"; return 1; }
@@ -302,7 +314,7 @@ pl_proc_field() {   # nombre campo(2=log,3=cmd)
   [[ -f "${PL_PROC_REGISTRY}" ]] || return 0
   awk -F'\t' -v n="$1" -v f="$2" '$1==n{print $f; exit}' "${PL_PROC_REGISTRY}"
 }
-pl_proc_names() { [[ -f "${PL_PROC_REGISTRY}" ]] && cut -f1 "${PL_PROC_REGISTRY}" || true; }
+pl_proc_names() { _pl_proc_migrate; [[ -f "${PL_PROC_REGISTRY}" ]] && cut -f1 "${PL_PROC_REGISTRY}" || true; }
 
 # Patrón para detectar el proceso aunque lo haya lanzado el alumno en primer plano
 _pl_proc_pattern() { local cmd="$1"; echo "${cmd##* }"; }
@@ -340,7 +352,7 @@ pl_proc_start() {
   fi
 }
 
-# Arranca un proceso por defecto (bridge, rustfs-writer)
+# Arranca un proceso por defecto (bridge, writer)
 pl_proc_start_default() {
   local entry name log cmd
   for entry in "${PL_DEFAULT_PROCS[@]}"; do

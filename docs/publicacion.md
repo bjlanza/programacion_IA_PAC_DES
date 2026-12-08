@@ -1,5 +1,9 @@
 # Cómo se publica esta documentación
 
+!!! note "Página para el profesorado"
+    Explica cómo publicar esta web desde el repositorio del curso. Para estudiar no
+    necesitas nada de esto: en el Codespace la documentación se abre con el alias `docs`.
+
 Esta web se genera con [MkDocs Material](https://squidfunk.github.io/mkdocs-material/) a partir de:
 
 - los ficheros `docs/*.md`,
@@ -43,8 +47,8 @@ Para comprobar que el build pasa como en CI: `mkdocs build --strict`.
        `actions/*` y `astral-sh/setup-uv`, y que el plan permite Pages (en repos privados
        requiere plan Team/Enterprise; con Enterprise la web puede ser privada).
 
-    Sin la variable `PUBLICAR_DOCS` el workflow solo valida la web y **no falla**: así los
-    forks de los alumnos no acumulan errores.
+    Sin la variable `PUBLICAR_DOCS` el workflow solo valida la web y **no falla**: así cualquier
+    copia del repositorio sin publicación configurada no acumula errores.
 
 ## Escribir buenos docstrings
 

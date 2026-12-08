@@ -36,7 +36,7 @@ Debe mostrar exactamente **3 jobs RUNNING**:
 
 ### Ver todos los jobs (incluye FAILED/CANCELED)
 ```bash
-flink-list
+flink-jobs --all
 ```
 
 ### Ver jobs con nombre y estado (filtra terminados)
@@ -55,14 +55,14 @@ curl -s http://jobmanager:8081/jobs/<JOB_ID>/exceptions | python3 -m json.tool
 
 ### Ver logs de lanzamiento de un job
 ```bash
-docker exec $(jm) cat /tmp/flink_analytics_job.log
-docker exec $(jm) cat /tmp/flink_normalization_job.log
-docker exec $(jm) cat /tmp/flink_hash_verifier_job.log
+docker exec $(_jm) cat /tmp/flink_analytics_job.log
+docker exec $(_jm) cat /tmp/flink_normalization_job.log
+docker exec $(_jm) cat /tmp/flink_hash_verifier_job.log
 ```
 
 ### Lanzar un job directamente (modo interactivo, muestra errores)
 ```bash
-docker exec $(jm) flink run -py /opt/flink/jobs/flink_normalization_job.py
+docker exec $(_jm) flink run -py /opt/flink/jobs/flink_normalization_job.py
 ```
 
 ### Relanzar todos los jobs
@@ -72,19 +72,19 @@ flink-restart     # cancela y relanza restaurando el último checkpoint de cada 
 
 ### Reanudar tras parar el Codespace (problemas)
 
-`reanudar` (alias `resume`) relanza los jobs desde su último checkpoint sin borrar datos; el progreso queda en `.state/reanudar.log` y `estado` resume todo.
+`pipeline-resume` relanza los jobs desde su último checkpoint sin borrar datos; el progreso queda en `.state/reanudar.log` y `pipeline-status` resume todo.
 
 ```bash
-estado                              # jobs, último checkpoint, procesos, lag
+pipeline-status                      # jobs, último checkpoint, procesos, lag
 tail -n 40 .state/reanudar.log      # qué hizo la reanudación automática
-docker exec $(jm) ls /opt/flink/checkpoints/hash_verifier   # ¿hay checkpoints?
+docker exec $(_jm) ls /opt/flink/checkpoints/hash_verifier   # ¿hay checkpoints?
 ```
 
 | Síntoma | Causa y solución |
 |---|---|
-| `reanudar` dice "arrancado de cero (sin checkpoint)" | El Codespace se paró antes del primer checkpoint (30 s) o se borró el volumen `flink-checkpoints`. El hash verifier relee `sensors_raw` desde el principio: habrá duplicados, pero la cadena sigue siendo válida. |
-| Un job pasa a `FAILED` justo tras restaurar | El checkpoint no es compatible (se cambió el código/SQL del job) o está corrupto. Mira `docker exec $(jm) cat /tmp/flink_<job>.log`. Solución: `reset-pipeline` (borra checkpoints y topics y empieza de cero). |
-| Todo va al DLQ (`sensors_invalid`) tras reanudar | La cadena del simulador y el estado del verifier se desincronizaron (p. ej. se perdieron mensajes MQTT sin pasar por el bridge). Solución: `reset-pipeline`. |
+| `pipeline-resume` dice "arrancado de cero (sin checkpoint)" | El Codespace se paró antes del primer checkpoint (30 s) o se borró el volumen `flink-checkpoints`. El hash verifier relee `sensors_raw` desde el principio: habrá duplicados, pero la cadena sigue siendo válida. |
+| Un job pasa a `FAILED` justo tras restaurar | El checkpoint no es compatible (se cambió el código/SQL del job) o está corrupto. Mira `docker exec $(_jm) cat /tmp/flink_<job>.log`. Solución: `pipeline-reset` (borra checkpoints y topics y empieza de cero). |
+| Todo va al DLQ (`sensors_invalid`) tras reanudar | La cadena del simulador y el estado del verifier se desincronizaron (p. ej. se perdieron mensajes MQTT sin pasar por el bridge). Solución: `pipeline-reset`. |
 | Hay duplicados tras reanudar | Esperado: los sinks Kafka son *at-least-once* y se reprocesa lo posterior al último checkpoint. |
 
 ### Cancelar un job por ID
@@ -94,7 +94,7 @@ curl -s -X PATCH 'http://jobmanager:8081/jobs/<JOB_ID>?mode=cancel'
 
 ### Ver logs del JobManager
 ```bash
-docker logs $(jm) --tail 100
+docker logs $(_jm) --tail 100
 ```
 
 ### Ver logs del TaskManager (errores de ejecución Python)
@@ -111,7 +111,7 @@ docker logs $(docker ps -qf 'label=com.docker.compose.service=taskmanager') 2>&1
 ### Contar mensajes por topic
 ```bash
 for TOPIC in sensors_raw sensors_clean sensors_invalid sensors_verified; do
-  COUNT=$(docker exec $(rp) rpk topic describe $TOPIC --print-partitions \
+  COUNT=$(docker exec $(_rp) rpk topic describe $TOPIC --print-partitions \
     | awk 'NR>1 && /^[0-9]/{sum+=$NF} END{print sum+0}')
   echo "$TOPIC: $COUNT mensajes"
 done
@@ -119,18 +119,18 @@ done
 
 ### Consumir mensajes de un topic (últimos N)
 ```bash
-docker exec $(rp) rpk topic consume sensors_clean --num 3
+docker exec $(_rp) rpk topic consume sensors_clean --num 3
 ```
 
 ### Consumir desde el offset más reciente (datos en tiempo real)
 ```bash
-docker exec $(rp) rpk topic consume sensors_clean --offset end --num 5
+docker exec $(_rp) rpk topic consume sensors_clean --offset end --num 5
 ```
 
 ### Ver offsets (watermarks) de todos los topics
 ```bash
-docker exec $(rp) rpk topic describe sensors_raw --print-partitions
-docker exec $(rp) rpk topic describe sensors_clean --print-partitions
+docker exec $(_rp) rpk topic describe sensors_raw --print-partitions
+docker exec $(_rp) rpk topic describe sensors_clean --print-partitions
 ```
 
 ---
@@ -191,8 +191,8 @@ El cold path usa `kafka_to_rustfs.py` — arranca automáticamente con `init_pip
 Si no está corriendo:
 
 ```bash
-pgrep -f kafka_to_rustfs || rustfs-writer &
-cat /tmp/rustfs_writer.log   # ver log
+pgrep -f kafka_to_rustfs || writer &
+cat /tmp/writer.log   # ver log
 ```
 
 Escribe un archivo JSON cada 60 segundos en:
@@ -317,11 +317,11 @@ Seguir este orden cuando el pipeline no funciona:
    → Si no: flink-restart
 
 2. ¿Llegan datos a Redpanda?
-   → docker exec $(rp) rpk topic consume sensors_raw --num 3
+   → docker exec $(_rp) rpk topic consume sensors_raw --num 3
    → Si no: sim & ; bridge &
 
 3. ¿Flink normaliza? ¿sensors_clean tiene datos?
-   → docker exec $(rp) rpk topic describe sensors_clean --print-partitions
+   → docker exec $(_rp) rpk topic describe sensors_clean --print-partitions
    → Si no: ver logs del TaskManager
 
 4. ¿InfluxDB tiene datos recientes?
@@ -336,7 +336,7 @@ Seguir este orden cuando el pipeline no funciona:
 
 6. ¿RustFS tiene archivos?
    → python tests/list_datalake.py   (o: s3 ls s3://datalake/ --recursive)
-   → Si no después de 2 min: rustfs-status ; rustfs-writer &
+   → Si no después de 2 min: s3-status ; writer &
 ```
 
 ---
@@ -345,32 +345,37 @@ Seguir este orden cuando el pipeline no funciona:
 
 | Alias/Comando | Descripción |
 |---|---|
-| `flink-jobs` | Lista jobs RUNNING con nombre |
-| `flink-list` | Lista jobs (JSON raw, todos los estados) |
-| `flink-status` | Jobs + TaskManagers (slots libres) |
-| `flink-logs` | Últimas 20 líneas del log de cada job (en el jobmanager) |
-| `flink-run` | `flink run` dentro del jobmanager |
-| `flink-restart` | Cancela y relanza los 3 jobs Flink restaurando su último checkpoint |
-| `tm-health` | Reinicios, OOM y consumo del TaskManager |
 | `sim` | Simulador de sensores (5 máquinas; admite `--seed`, `--anomaly-rate`, `--reset-chain`) |
-| `reanudar` / `estado` / `reset-pipeline` | Reanudar sin borrar datos / panel de estado / reinicio de cero (destructivo, pide `SI`) |
-| `procesos-parar` | Detiene procesos en background (`procesos-parar bridge` o `todos`) |
-| `mqtt-sub` / `mqtt-install` | Escucha `sensors/telemetry` / instala `mosquitto-clients` |
 | `bridge` | Puente MQTT → Redpanda |
-| `rustfs-writer` | Writer Python directo sensors_clean → RustFS |
-| `rustfs-status` / `rustfs-log` | Estado y log del writer del cold path |
-| `s3` | AWS CLI contra RustFS (`s3 ls s3://datalake/ --recursive`) |
-| `s3web` | Cliente web S3 en :19002 (`s3web start\|stop\|status`) |
-| `compact` | Capa batch: NDJSON -> Parquet en `s3://datalake/parquet/` (`--day`, `--dry-run`) |
-| `prom-targets` | Estado (up/down) de los targets de Prometheus (UI en :19090/targets) |
-| `dps` / `dc` | Estado de contenedores / `docker compose` del proyecto de Codespaces (`dc logs grafana`) |
-| `python tests/list_datalake.py` | Contenido del bucket sin consola web |
-| `python tests/check_grafana_panels.py` | Error real de cada panel de Grafana |
-| `verify` | Verificación rápida del pipeline |
-| `verify-db` | Verificación detallada de bases de datos y Grafana |
-| `resources` | CPU, RAM, disco y stats de contenedores |
+| `writer` | Writer Python directo sensors_clean → RustFS (cold path) |
 | `api` | Lanza FastAPI en :8000 |
 | `ui` | Lanza Streamlit en :8501 |
-| `docs` | Documentación web (MkDocs) en :8001 |
 | `nb` | JupyterLab en :8888 |
+| `docs` | Documentación web (MkDocs) en :8001 |
+| `compact` | Capa batch: NDJSON -> Parquet en `s3://datalake/parquet/` (`--day`, `--dry-run`) |
+| `pipeline-init` | Inicializa el pipeline la primera vez (`source .devcontainer/init_pipeline.sh`) |
+| `pipeline-resume` | Reanuda sin borrar datos (jobs desde su último checkpoint y procesos) |
+| `pipeline-status` | Panel de estado de todo el pipeline |
+| `pipeline-reset` | Reinicio de cero (destructivo, pide `SI`) |
+| `pipeline-verify` | Verificación rápida del pipeline |
+| `pipeline-verify-db` | Verificación detallada de bases de datos y Grafana |
+| `pipeline-stop` | Detiene procesos en background (`pipeline-stop bridge`, `pipeline-stop writer` o `pipeline-stop all`) |
+| `flink-jobs` | Lista jobs activos con nombre y estado (`flink-jobs --all`: todos, incluye FAILED/CANCELED) |
+| `flink-status` | Jobs + TaskManagers (slots libres) |
+| `flink-logs` | Últimas 20 líneas del log de cada job (en el jobmanager) |
+| `flink-restart` | Cancela y relanza los 3 jobs Flink restaurando su último checkpoint |
+| `flink-run` | `flink run` dentro del jobmanager |
+| `flink-tm-health` | Reinicios, OOM y consumo del TaskManager |
+| `s3` / `s3api` | AWS CLI contra RustFS (`s3 ls s3://datalake/ --recursive`, `s3api list-buckets`) |
+| `s3-web` | Cliente web S3 en :19002 (`s3-web start\|stop\|status`) |
+| `s3-status` | Estado del writer del cold path (¿corre? últimas líneas de log) |
+| `writer-log` | Sigue el log del writer en tiempo real |
+| `mqtt-install` | Instala `mosquitto-clients` |
+| `mqtt-sub` | Escucha `sensors/telemetry` |
+| `prom-targets` | Estado (up/down) de los targets de Prometheus (UI en :19090/targets) |
+| `stack-resources` | CPU, RAM, disco y stats de contenedores |
+| `dc` | `docker compose` del proyecto de Codespaces (`dc logs grafana`) |
+| `dps` | Estado de contenedores del compose |
 | `aliases` | Lista de aliases en la terminal |
+
+Otros comandos útiles: `python tests/list_datalake.py` (contenido del bucket sin consola web) y `python tests/check_grafana_panels.py` (error real de cada panel de Grafana).
