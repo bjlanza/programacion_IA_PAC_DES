@@ -17,6 +17,10 @@ import time
 import json
 import uuid
 
+import pytest
+
+pytestmark = pytest.mark.integration
+
 # ── Configuración ────────────────────────────────────────────
 MQTT_HOST       = os.getenv("MQTT_HOST",      "mosquitto")
 MQTT_PORT       = int(os.getenv("MQTT_PORT",  "1883"))
@@ -33,7 +37,7 @@ INFLUX_BUCKET   = os.getenv("INFLUX_BUCKET",  "sensores")
 S3_ENDPOINT  = os.getenv("S3_ENDPOINT", "rustfs:9000")
 S3_ACCESS_KEY    = os.getenv("S3_ACCESS_KEY",   "admin")
 S3_SECRET_KEY    = os.getenv("S3_SECRET_KEY",   "Ilerna_Programaci0n")
-S3_BUCKET    = "test-flow"
+S3_BUCKET    = "test-flow"  # bucket propio de la prueba (no el datalake)
 
 GRAFANA_URL     = "http://grafana:3000"
 GRAFANA_USER    = os.getenv("GRAFANA_USER", "admin")
@@ -73,7 +77,7 @@ def test_mqtt() -> None:
         import paho.mqtt.client as mqtt
 
         received = []
-        client = mqtt.Client(client_id=f"test-{uuid.uuid4().hex[:8]}")
+        client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=f"test-{uuid.uuid4().hex[:8]}")
         client.on_message = lambda c, u, m: received.append(m.payload.decode())
 
         client.connect(MQTT_HOST, MQTT_PORT, keepalive=5)

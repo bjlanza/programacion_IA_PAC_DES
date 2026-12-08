@@ -67,3 +67,9 @@ docs = [
 package = false
 # `uv sync` instala runtime + dev + docs. En CI de Pages: `uv sync --frozen --only-group docs`.
 default-groups = ["dev", "docs"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "integration: necesita el stack Docker del Codespace (Redpanda, InfluxDB, RustFS...)",
+]

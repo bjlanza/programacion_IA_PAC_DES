@@ -85,3 +85,35 @@ def test_idempotente(lago):
 def test_dia_invalido():
     with pytest.raises(ValueError):
         compact.source_glob("clean", "15-03-2026")
+
+
+def test_distinct_en_el_sql(lago):
+    origen, destino = lago
+    assert "SELECT DISTINCT" in compact.build_compact_sql(origen, destino)
+
+
+def test_elimina_duplicados(lago, tmp_path):
+    origen, destino = lago
+    d = tmp_path / "clean" / "year=2026" / "month=03" / "day=15" / "hour=21"
+    # Réplica exacta del fichero a.json (como tras un reenvío AT_LEAST_ONCE)
+    (d / "b.json").write_text((d / "a.json").read_text(encoding="utf-8"), encoding="utf-8")
+    conn = duckdb.connect()
+    conn.execute("SET TimeZone = 'UTC'")
+    total = sum(p[2] for p in PARTICIONES)
+    assert compact.count_source_rows(conn, origen) == total + 3
+    assert compact.count_distinct_rows(conn, origen) == total
+    conn.execute(compact.build_compact_sql(origen, destino))
+    assert len(_leer(destino).fetchall()) == total
+
+
+def test_staging_a_clave_final():
+    k = "parquet/_staging/r1/year=2026/month=03/day=15/data_0.parquet"
+    assert (compact.staging_to_final_key(k, "parquet/_staging/r1", "parquet")
+            == "parquet/year=2026/month=03/day=15/data_0.parquet")
+    assert (compact.staging_to_final_key(k, "parquet/_staging/r1/", "parquet/")
+            == "parquet/year=2026/month=03/day=15/data_0.parquet")
+
+
+def test_staging_clave_ajena():
+    with pytest.raises(ValueError):
+        compact.staging_to_final_key("parquet/year=2026/x.parquet", "parquet/_staging/r1", "parquet")

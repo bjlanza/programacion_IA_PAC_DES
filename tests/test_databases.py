@@ -12,26 +12,31 @@ Uso:
 """
 
 import json
+import os
 import sys
 import urllib.request
 import urllib.error
 import base64
 import subprocess
 
+import pytest
+
+pytestmark = pytest.mark.integration
+
 # ── Configuración ─────────────────────────────────────────────
-INFLUX_URL    = "http://influxdb:8086"
-INFLUX_TOKEN  = "supersecrettoken"
-INFLUX_ORG    = "ilerna"
-INFLUX_BUCKET = "sensores"
+INFLUX_URL    = os.getenv("INFLUX_URL",    "http://influxdb:8086")
+INFLUX_TOKEN  = os.getenv("INFLUX_TOKEN",  "supersecrettoken")
+INFLUX_ORG    = os.getenv("INFLUX_ORG",    "ilerna")
+INFLUX_BUCKET = os.getenv("INFLUX_BUCKET", "sensores")
 
-S3_ENDPOINT = "rustfs:9000"
-S3_ACCESS_KEY   = "admin"
-S3_SECRET_KEY   = "Ilerna_Programaci0n"
-S3_BUCKET   = "datalake"
+S3_ENDPOINT   = os.getenv("S3_ENDPOINT",   "rustfs:9000")
+S3_ACCESS_KEY = os.getenv("S3_ACCESS_KEY", "admin")
+S3_SECRET_KEY = os.getenv("S3_SECRET_KEY", "Ilerna_Programaci0n")
+S3_BUCKET     = os.getenv("S3_BUCKET",     "datalake")
 
-GRAFANA_URL    = "http://grafana:3000"
-GRAFANA_USER   = "admin"
-GRAFANA_PASS   = "Ilerna_Programaci0n"
+GRAFANA_URL    = os.getenv("GRAFANA_URL",  "http://grafana:3000")
+GRAFANA_USER   = os.getenv("GRAFANA_USER", "admin")
+GRAFANA_PASS   = os.getenv("GRAFANA_PASS", "Ilerna_Programaci0n")
 
 REDPANDA_TOPICS = ["sensors_raw", "sensors_clean", "sensors_invalid", "sensors_verified"]
 
