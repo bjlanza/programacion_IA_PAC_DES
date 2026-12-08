@@ -1,4 +1,12 @@
-"""Pestaña 📡 Tiempo Real: estado actual de cada máquina (InfluxDB)."""
+"""Pestaña 📡 Tiempo Real: estado actual de cada máquina (InfluxDB).
+
+Vista del dashboard Streamlit (src/05_ui/app.py). Muestra una métrica y un gauge
+por máquina con la última ``avg_temp_c`` de ``machine_stats`` y un sparkline
+de tendencia. Se refresca automáticamente (fragmento ``live``).
+
+Datos: ``datasources.query_machine_status`` y ``query_history`` (InfluxDB, hot path).
+Variables de entorno: ``ALERT_THRESHOLD`` (vía settings.py).
+"""
 
 import pandas as pd
 import plotly.graph_objects as go
@@ -14,6 +22,12 @@ from datasources import (
 
 
 def render(range_min) -> None:
+    """Dibuja la pestaña: métricas, gauges y sparklines por máquina.
+
+    Args:
+        range_min: Ventana (minutos) en la que se busca la última lectura de cada
+            máquina; viene del slider de la barra lateral de ``app.py``.
+    """
     st.subheader(f"Estado actual de máquinas (últimos {range_min} min)")
     status_df = query_machine_status(range_min)
 

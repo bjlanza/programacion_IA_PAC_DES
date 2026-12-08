@@ -22,13 +22,21 @@ Por qué Parquet:
 Es idempotente: cada ejecución borra y reescribe las particiones de día
 seleccionadas, así que repetirla nunca duplica filas.
 
-Uso:
+Posición en el pipeline:
+  Cold path / batch layer: RustFS ``datalake/clean/`` (NDJSON, escrito por
+  kafka_to_rustfs.py) → DuckDB (httpfs) → RustFS ``datalake/parquet/``.
+
+Uso (alias ``compact`` en el devcontainer):
   python src/03_storage/compact_to_parquet.py                  # todos los días
   python src/03_storage/compact_to_parquet.py --day 2026-03-15 # un solo día
   python src/03_storage/compact_to_parquet.py --dry-run        # no escribe nada
 
-Variables de entorno: S3_ENDPOINT, S3_ACCESS_KEY, S3_SECRET_KEY, S3_BUCKET
-(mismos valores por defecto que kafka_to_rustfs.py).
+Variables de entorno: S3_ENDPOINT (rustfs:9000), S3_ACCESS_KEY, S3_SECRET_KEY,
+S3_BUCKET (datalake), S3_PATH (clean, prefijo de entrada) y PARQUET_PATH
+(parquet, prefijo de salida). Mismos valores por defecto que kafka_to_rustfs.py.
+
+Código de salida: 0 si todo va bien o no hay nada que compactar; 2 si ``--day``
+no tiene formato YYYY-MM-DD.
 """
 
 import argparse
@@ -45,7 +53,9 @@ S3_ACCESS_KEY = os.getenv("S3_ACCESS_KEY", "admin")
 S3_SECRET_KEY = os.getenv("S3_SECRET_KEY", "Ilerna_Programaci0n")
 S3_BUCKET     = os.getenv("S3_BUCKET",     "datalake")
 SRC_PREFIX    = os.getenv("S3_PATH",       "clean")
+"""Prefijo del bucket con el NDJSON de entrada (``S3_PATH``)."""
 DST_PREFIX    = os.getenv("PARQUET_PATH",  "parquet")
+"""Prefijo del bucket donde se escribe el Parquet (``PARQUET_PATH``)."""
 
 # Las columnas de partición se leen como texto para conservar el cero inicial
 # del mes y del día (month=03) y que el directorio de salida sea idéntico.
@@ -53,7 +63,18 @@ HIVE_TYPES = "{'year': 'VARCHAR', 'month': 'VARCHAR', 'day': 'VARCHAR', 'hour': 
 
 
 def source_glob(source: str, day: str | None = None) -> str:
-    """Patrón de ficheros NDJSON de entrada (todo el origen o un día concreto)."""
+    """Patrón de ficheros NDJSON de entrada (todo el origen o un día concreto).
+
+    Args:
+        source: Ruta base (``s3://bucket/clean`` o una ruta local).
+        day: Día ``YYYY-MM-DD`` para limitar a esa partición; ``None`` = todo.
+
+    Returns:
+        Patrón glob listo para ``read_json`` de DuckDB.
+
+    Raises:
+        ValueError: Si ``day`` no tiene formato ``YYYY-MM-DD``.
+    """
     if day:
         d = datetime.strptime(day, "%Y-%m-%d")
         return f"{source}/year={d:%Y}/month={d:%m}/day={d:%d}/**/*.json"
@@ -61,7 +82,19 @@ def source_glob(source: str, day: str | None = None) -> str:
 
 
 def build_compact_sql(source: str, target: str, day: str | None = None) -> str:
-    """SQL de la compactación. `source` y `target` pueden ser rutas S3 o locales."""
+    """SQL de la compactación. `source` y `target` pueden ser rutas S3 o locales.
+
+    Lee el NDJSON con particionado Hive y escribe Parquet (zstd) particionado
+    por year/month/day, con ficheros ``data_<i>.parquet``.
+
+    Args:
+        source: Ruta base de entrada.
+        target: Ruta base de salida.
+        day: Día ``YYYY-MM-DD`` opcional para compactar solo esa partición.
+
+    Returns:
+        Sentencia ``COPY (...) TO ...`` de DuckDB.
+    """
     return f"""
         COPY (
             SELECT device_id,
@@ -89,6 +122,16 @@ def build_compact_sql(source: str, target: str, day: str | None = None) -> str:
 
 
 def count_source_rows(conn, source: str, day: str | None = None) -> int:
+    """Cuenta las filas del NDJSON de origen (para comparar antes/después).
+
+    Args:
+        conn: Conexión DuckDB (con acceso S3 si ``source`` es S3).
+        source: Ruta base de entrada.
+        day: Día ``YYYY-MM-DD`` opcional.
+
+    Returns:
+        Número de filas leídas.
+    """
     return conn.execute(f"""
         SELECT COUNT(*) FROM read_json(
             '{source_glob(source, day)}',
@@ -113,6 +156,7 @@ def _connect_s3() -> duckdb.DuckDBPyConnection:
 
 
 def _boto_client():
+    """Cliente boto3 S3 hacia RustFS (path-style, firma v4)."""
     return boto3.client(
         "s3",
         endpoint_url=f"http://{S3_ENDPOINT}",
@@ -124,6 +168,7 @@ def _boto_client():
 
 
 def _list_objects(client, prefix: str) -> list[dict]:
+    """Lista todos los objetos de ``S3_BUCKET`` bajo ``prefix`` (con paginación)."""
     objs = []
     for page in client.get_paginator("list_objects_v2").paginate(Bucket=S3_BUCKET, Prefix=prefix):
         objs.extend(page.get("Contents", []))
@@ -146,10 +191,19 @@ def _delete_partitions(client, day: str | None) -> int:
 
 
 def _fmt(n: int) -> str:
+    """Formatea un tamaño en bytes como KiB o MiB."""
     return f"{n / 1024:,.1f} KiB" if n < 1024 * 1024 else f"{n / 1024 / 1024:,.2f} MiB"
 
 
 def main() -> int:
+    """Punto de entrada CLI: compacta ``clean/`` (NDJSON) a ``parquet/`` e informa del ahorro.
+
+    Opciones: ``--day YYYY-MM-DD`` y ``--dry-run``. Antes de escribir borra el
+    Parquet previo de las particiones afectadas (idempotente).
+
+    Returns:
+        Código de salida: 0 correcto / nada que hacer, 2 si ``--day`` es inválido.
+    """
     ap = argparse.ArgumentParser(description="Compacta NDJSON (clean/) a Parquet (parquet/)")
     ap.add_argument("--day", help="Solo ese día (YYYY-MM-DD). Por defecto, todos.")
     ap.add_argument("--dry-run", action="store_true", help="Muestra qué se haría sin escribir")

@@ -1,4 +1,15 @@
 #!/usr/bin/env bash
+# ─────────────────────────────────────────────
+# start.sh — Arranca la infraestructura Docker del devcontainer
+#
+# Qué hace: ajusta los permisos del socket Docker, levanta los contenedores con
+#           `docker compose up -d` (.devcontainer/docker-compose.yml) y espera hasta
+#           180 s a que los servicios críticos estén healthy; al final lista el estado
+#           y recuerda ejecutar init_pipeline.sh.
+# Uso:      bash .devcontainer/start.sh   (lo lanza automáticamente postStartCommand
+#           de devcontainer.json; ejecutar desde la raíz del repo)
+# Variables: ninguna (el timeout y el fichero compose están fijados en el script)
+# ─────────────────────────────────────────────
 set -euo pipefail
 
 # Colores

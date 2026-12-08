@@ -14,9 +14,24 @@ Schema esperado (mínimo obligatorio):
 
 Mensajes inválidos son descartados y registrados como warnings.
 
+Posición en el pipeline:
+  sensor_simulator → MQTT (mosquitto:1883, 'sensors/telemetry')
+    → **este puente** → Kafka/Redpanda (redpanda:29092, 'sensors_raw')
+    → Flink (normalización y verificación de hash-chain)
+
+Los mensajes válidos se enriquecen con metadatos de trazabilidad
+(``_mqtt_topic``, ``_mqtt_qos``, ``_ingested_at`` en ms epoch) y se usan
+``device_id`` como clave Kafka para conservar el orden por dispositivo.
+
+Cómo ejecutarlo:
+  alias ``bridge`` (devcontainer) o
+  ``python src/01_ingestion/mqtt_to_redpanda_bridge.py``. Ctrl+C / SIGTERM
+  hacen un cierre ordenado (flush del productor).
+
 Variables de entorno:
-  MQTT_HOST, MQTT_PORT, MQTT_TOPIC, MQTT_QOS
-  KAFKA_BOOTSTRAP, KAFKA_TOPIC, KAFKA_ACKS, KAFKA_KEY_FIELD, LOG_LEVEL
+  MQTT_HOST (mosquitto), MQTT_PORT (1883), MQTT_TOPIC (sensors/telemetry),
+  MQTT_QOS (1), KAFKA_BOOTSTRAP (redpanda:29092), KAFKA_TOPIC (sensors_raw),
+  KAFKA_ACKS (all), KAFKA_KEY_FIELD (device_id), LOG_LEVEL (INFO).
 """
 
 import json
@@ -46,6 +61,8 @@ KAFKA_TOPIC     = os.getenv("KAFKA_TOPIC",     "sensors_raw")
 KAFKA_KEY_FIELD = os.getenv("KAFKA_KEY_FIELD", "device_id")
 KAFKA_ACKS      = os.getenv("KAFKA_ACKS",      "all")
 
+# Configuración del productor confluent-kafka: idempotente, acks=all, con
+# reintentos y pequeño batching (linger 20 ms) para throughput.
 KAFKA_CONF = {
     "bootstrap.servers":  KAFKA_BOOTSTRAP,
     "acks":               KAFKA_ACKS,
@@ -59,6 +76,7 @@ KAFKA_CONF = {
 
 # Unidades de temperatura aceptadas
 VALID_UNITS = {"C", "F", "K"}
+"""Unidades de temperatura aceptadas por el puente (Celsius, Fahrenheit, Kelvin)."""
 
 _running = True
 _stats = {"received": 0, "forwarded": 0, "invalid": 0, "errors": 0}
@@ -67,9 +85,18 @@ _stats = {"received": 0, "forwarded": 0, "invalid": 0, "errors": 0}
 # ── Validación de esquema ─────────────────────────────────────
 
 def validate(payload: dict) -> Optional[str]:
-    """
-    Valida el mensaje de sensor.
-    Devuelve None si es válido, o un string con el motivo de rechazo.
+    """Valida el esquema mínimo de un mensaje de sensor.
+
+    Comprueba que ``device_id`` sea un string no vacío, que ``temperature``
+    exista y sea convertible a float, que ``unit`` sea C/F/K (sin distinguir
+    mayúsculas) y que ``ts`` esté presente.
+
+    Args:
+        payload: Mensaje ya decodificado desde JSON (objeto).
+
+    Returns:
+        ``None`` si el mensaje es válido; en otro caso, un texto con el motivo
+        de rechazo.
     """
     if not isinstance(payload.get("device_id"), str) or not payload["device_id"].strip():
         return "device_id ausente o vacío"
@@ -95,6 +122,12 @@ def validate(payload: dict) -> Optional[str]:
 # ── Kafka callbacks ───────────────────────────────────────────
 
 def delivery_report(err, msg):
+    """Callback de entrega de confluent-kafka: cuenta errores y registra éxitos (debug).
+
+    Args:
+        err: ``KafkaError`` si la entrega falló; ``None`` si fue correcta.
+        msg: Mensaje Kafka entregado (topic, partición y offset).
+    """
     if err is not None:
         _stats["errors"] += 1
         log.error("Kafka delivery failed: %s", err)
@@ -104,6 +137,14 @@ def delivery_report(err, msg):
 
 
 def extract_key(payload: dict) -> Optional[str]:
+    """Obtiene la clave Kafka del mensaje según ``KAFKA_KEY_FIELD``.
+
+    Args:
+        payload: Mensaje ya validado.
+
+    Returns:
+        El valor del campo clave como string, o ``None`` si no está presente.
+    """
     if KAFKA_KEY_FIELD and KAFKA_KEY_FIELD in payload:
         return str(payload[KAFKA_KEY_FIELD])
     return None
@@ -112,6 +153,15 @@ def extract_key(payload: dict) -> Optional[str]:
 # ── MQTT callbacks ────────────────────────────────────────────
 
 def on_connect(client, userdata, flags, reason_code, properties=None):
+    """Callback MQTT de conexión: al conectar se suscribe a ``MQTT_TOPIC`` con ``MQTT_QOS``.
+
+    Args:
+        client: Cliente paho-mqtt.
+        userdata: Datos de usuario (no se usan aquí).
+        flags: Flags de conexión de la sesión MQTT.
+        reason_code: Código de resultado; ``0`` indica éxito.
+        properties: Propiedades MQTT v5 (opcional).
+    """
     if reason_code == 0:
         log.info("MQTT conectado a %s:%s", MQTT_HOST, MQTT_PORT)
         client.subscribe(MQTT_TOPIC, qos=MQTT_QOS)
@@ -121,7 +171,18 @@ def on_connect(client, userdata, flags, reason_code, properties=None):
 
 
 def on_message(client, userdata, msg):
-    """Cada mensaje MQTT → validar → producir a Kafka."""
+    """Cada mensaje MQTT → validar → producir a Kafka.
+
+    Pasos: decodificar UTF-8, parsear JSON (debe ser un objeto), validar con
+    :func:`validate`, enriquecer con ``_mqtt_topic``/``_mqtt_qos``/``_ingested_at``
+    y producir a ``KAFKA_TOPIC``. Los mensajes inválidos se descartan con un
+    warning y se contabilizan en ``_stats``.
+
+    Args:
+        client: Cliente paho-mqtt.
+        userdata: Diccionario con la clave ``"producer"`` (``Producer`` de Kafka).
+        msg: Mensaje MQTT recibido (``topic``, ``payload``, ``qos``).
+    """
     producer: Producer = userdata["producer"]
     _stats["received"] += 1
 
@@ -180,6 +241,7 @@ def on_message(client, userdata, msg):
 
 
 def on_disconnect(client, userdata, flags, reason_code, properties=None):
+    """Callback MQTT de desconexión: avisa si fue inesperada (``reason_code`` distinto de 0)."""
     if reason_code != 0:
         log.warning("Desconexión inesperada MQTT reason_code=%s", reason_code)
 
@@ -187,6 +249,12 @@ def on_disconnect(client, userdata, flags, reason_code, properties=None):
 # ── Shutdown ──────────────────────────────────────────────────
 
 def handle_shutdown(signum, frame):
+    """Manejador de SIGINT/SIGTERM: pone ``_running`` a False para salir del bucle principal.
+
+    Args:
+        signum: Número de la señal recibida.
+        frame: Frame de ejecución actual (no se usa).
+    """
     global _running
     log.info("Señal %s recibida. Cerrando bridge...", signum)
     _running = False
@@ -195,6 +263,11 @@ def handle_shutdown(signum, frame):
 # ── Main ──────────────────────────────────────────────────────
 
 def main():
+    """Punto de entrada: crea el productor Kafka y el cliente MQTT y espera hasta la señal de parada.
+
+    Al terminar detiene el loop MQTT, desconecta y hace ``flush`` del productor
+    (10 s) antes de mostrar las estadísticas finales.
+    """
     signal.signal(signal.SIGINT,  handle_shutdown)
     signal.signal(signal.SIGTERM, handle_shutdown)
 

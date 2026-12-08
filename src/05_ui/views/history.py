@@ -1,4 +1,11 @@
-"""Pestaña 📈 Historial: serie temporal de temperatura normalizada."""
+"""Pestaña 📈 Historial: serie temporal de temperatura normalizada.
+
+Vista del dashboard Streamlit (src/05_ui/app.py). Gráfica de ``avg_temp_c`` por
+máquina con banda ±1σ y media móvil opcionales, comparativa entre dos máquinas
+y tabla descargable en CSV.
+
+Datos: ``datasources.query_history`` (InfluxDB, hot path). Se refresca automáticamente.
+"""
 
 import pandas as pd
 import plotly.express as px
@@ -14,7 +21,15 @@ from datasources import (
 
 
 def _con_alpha(color: str, alpha: float) -> str:
-    """Convierte un color Plotly (#RRGGBB o rgb(r,g,b)) a rgba(r,g,b,alpha)."""
+    """Convierte un color Plotly (#RRGGBB o rgb(r,g,b)) a rgba(r,g,b,alpha).
+
+    Args:
+        color: Color en formato ``#RGB``, ``#RRGGBB`` o ``rgb(r,g,b)``.
+        alpha: Opacidad entre 0 y 1.
+
+    Returns:
+        Cadena ``rgba(...)``; si el formato no se reconoce, devuelve ``color`` sin cambios.
+    """
     c = color.strip()
     if c.startswith("#"):
         c = c.lstrip("#")
@@ -28,6 +43,7 @@ def _con_alpha(color: str, alpha: float) -> str:
 
 
 def render() -> None:
+    """Dibuja la pestaña: selectores de ventana/banda/media móvil, gráfica, comparativa y tabla."""
     h_col1, h_col2, h_col3 = st.columns([3, 2, 2])
     with h_col1:
         hist_range = st.slider("Ventana historial (min)", 5, 480, 60, key="hist_range")

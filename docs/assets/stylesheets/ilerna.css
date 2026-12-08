@@ -1,0 +1,60 @@
+/* Identidad visual iLERNA para MkDocs Material (misma paleta que la web Streamlit). */
+@import url("https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700&display=swap");
+
+:root {
+  --ilerna-blue: #49B9CE;
+  --ilerna-purple: #8A7AAF;
+  --ilerna-box: linear-gradient(to right, #E8F7FA, #F0EDF5);
+}
+
+[data-md-color-scheme="default"] {
+  --md-primary-fg-color: #49B9CE;
+  --md-primary-fg-color--light: #7fd0df;
+  --md-primary-fg-color--dark: #2f98ad;
+  --md-accent-fg-color: #8A7AAF;
+  --md-default-fg-color: #333333;
+  --md-default-fg-color--light: #555555;
+  --md-default-bg-color: #fafafa;
+  --md-typeset-a-color: #2f98ad;
+}
+
+[data-md-color-scheme="slate"] {
+  --md-primary-fg-color: #2f98ad;
+  --md-accent-fg-color: #b3a6d3;
+  --md-typeset-a-color: #7fd0df;
+}
+
+/* Cabecera y pestañas con degradado azul -> morado */
+.md-header, .md-tabs {
+  background: linear-gradient(to right, #49B9CE, #8A7AAF);
+}
+.md-header { color: #fff; }
+.md-header__button.md-logo img { height: 1.4rem; width: auto; filter: brightness(0) invert(1); }
+
+/* Tarjetas redondeadas */
+.md-typeset .admonition, .md-typeset details {
+  border-radius: 1.5rem;
+  border-width: 0 0 0 .3rem;
+  background: var(--ilerna-box);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, .06);
+  overflow: hidden;
+}
+[data-md-color-scheme="slate"] .md-typeset .admonition,
+[data-md-color-scheme="slate"] .md-typeset details { background: rgba(138, 122, 175, .12); }
+.md-typeset .admonition-title, .md-typeset summary { border-radius: 0; }
+.md-typeset table:not([class]) { border-radius: 1rem; overflow: hidden; }
+.md-typeset pre > code { border-radius: 1rem; }
+.md-typeset h1, .md-typeset h2 { font-weight: 700; }
+
+/* Pie de página */
+.md-footer-meta { background: #333333; }
+.ilerna-footer { padding: .8rem 0; font-size: .7rem; line-height: 1.6; text-align: center; width: 100%; }
+.ilerna-footer a { color: #7fd0df; }
+
+/* Landing */
+.ilerna-hero {
+  background: var(--ilerna-box);
+  border-radius: 1.5rem;
+  padding: 1.2rem 1.6rem;
+  margin: 1rem 0;
+}

@@ -1,5 +1,15 @@
 #!/usr/bin/env bash
-# test_connectivity.sh - Verifica que todos los servicios responden
+# ─────────────────────────────────────────────
+# test_connectivity.sh — Verifica que todos los servicios responden
+#
+# Qué hace: comprueba el estado de salud de los contenedores Docker (Redpanda, Flink,
+#           InfluxDB, RustFS, Prometheus...), las URLs HTTP de las UIs/health
+#           (Redpanda Console, Flink, InfluxDB, RustFS, Grafana, Prometheus) y los
+#           puertos TCP de MQTT, Kafka y S3. Devuelve como código de salida el
+#           número de checks fallidos (0 = todo correcto).
+# Uso:      bash tests/test_connectivity.sh   (desde el devcontainer, con el stack levantado)
+# Variables: ninguna (los hosts son los nombres de servicio de la red Docker)
+# ─────────────────────────────────────────────
 set -euo pipefail
 
 GREEN="\033[0;32m"

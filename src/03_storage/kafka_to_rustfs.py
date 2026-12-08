@@ -10,7 +10,13 @@ archivos JSON particionados por Hive en RustFS:
 DuckDB puede leerlos con:
   read_json('s3://datalake/clean/**/*.json', hive_partitioning=true)
 
+Posición en el pipeline:
+  Cold path: Kafka 'sensors_clean' → **este consumidor** → RustFS (S3, bucket
+  'datalake', prefijo 'clean/'). Después compact_to_parquet.py lo convierte a Parquet.
+  El offset se confirma (commit) solo tras escribir correctamente cada ventana.
+
 Uso:
+  alias ``rustfs-writer`` (devcontainer) o
   python src/03_storage/kafka_to_rustfs.py
 
 Variables de entorno (opcionales):
@@ -48,12 +54,14 @@ S3_BUCKET     = os.getenv("S3_BUCKET",     "datalake")
 S3_PATH       = os.getenv("S3_PATH",       "clean")
 
 WINDOW_SECONDS = int(os.getenv("WINDOW_SECONDS", "60"))
+"""Duración (s) de la ventana: cada ventana genera un fichero NDJSON en RustFS."""
 
 _running = True
 _stats = {"consumed": 0, "files_written": 0, "errors": 0}
 
 
 def _signal_handler(sig, frame):
+    """SIGINT/SIGTERM: detiene el bucle; ``run`` volcará la ventana pendiente antes de salir."""
     global _running
     print("\n[rustfs-writer] Señal recibida, volcando y deteniendo...")
     _running = False
@@ -72,6 +80,7 @@ def _s3_client():
 
 
 def _ensure_bucket(client) -> None:
+    """Crea ``S3_BUCKET`` si no existe."""
     try:
         client.head_bucket(Bucket=S3_BUCKET)
     except ClientError:
@@ -92,6 +101,15 @@ def _hive_path(ts: datetime, filename: str) -> str:
 
 
 def _flush(client, records: list[dict]) -> bool:
+    """Escribe los registros de la ventana como un fichero NDJSON en RustFS.
+
+    Args:
+        client: Cliente boto3 S3.
+        records: Registros acumulados en la ventana.
+
+    Returns:
+        True si no había nada que escribir o la subida fue correcta; False si falló.
+    """
     if not records:
         return True
     try:
@@ -121,6 +139,11 @@ def _flush(client, records: list[dict]) -> bool:
 
 
 def run():
+    """Bucle principal: consume 'sensors_clean', agrupa en ventanas y las vuelca a RustFS.
+
+    Usa ``enable.auto.commit=False``: solo confirma el offset si el volcado de
+    la ventana tuvo éxito. Al terminar vuelca lo pendiente y cierra el consumidor.
+    """
     print("[rustfs-writer] Iniciando sensors_clean → RustFS JSON writer")
     print(f"  Kafka : {KAFKA_BROKER}  topic={KAFKA_TOPIC}  group={KAFKA_GROUP}")
     print(f"  RustFS : {S3_ENDPOINT}  bucket={S3_BUCKET}/{S3_PATH}  ventana={WINDOW_SECONDS}s")

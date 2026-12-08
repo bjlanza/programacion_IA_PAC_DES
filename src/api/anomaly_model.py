@@ -14,6 +14,15 @@ IsolationForest:
   · Parámetro clave: contamination = proporción esperada de anomalías.
   · Score: más negativo → más anómalo.
 
+Posición en el pipeline:
+  Capa de IA "Cloud" dentro de la API REST (src/api/main.py): se entrena con la
+  serie ``avg_temp_c`` de InfluxDB (POST /model/train) y se consulta en
+  GET /machines/{device_id}/predict. El modelo entrenado se persiste con pickle
+  en ``MODEL_PATH``; se recarga al importar el módulo.
+
+Variables de entorno: ninguna. Entradas/salidas: lista de temperaturas (°C) y
+fichero /tmp/isolation_forest.pkl.
+
 Uso desde FastAPI:
   from src.api.anomaly_model import detector
   detector.train(temperatures)
@@ -32,15 +41,27 @@ log = logging.getLogger("anomaly-model")
 
 # Ruta para persistir el modelo entrenado
 MODEL_PATH = Path("/tmp/isolation_forest.pkl")
+"""Fichero donde se guarda (pickle) el detector entrenado para recargarlo tras reinicios."""
 
 
 class AnomalyDetector:
-    """
-    Wrapper sobre IsolationForest de scikit-learn.
+    """Wrapper sobre IsolationForest de scikit-learn.
+
     Mantiene un modelo por instancia, configurable por contaminación esperada.
+    Usa una única característica: la temperatura en °C.
+
+    Attributes:
+        contamination: Proporción esperada de anomalías en los datos de entrenamiento.
+        n_estimators: Número de árboles del bosque.
     """
 
     def __init__(self, contamination: float = 0.1, n_estimators: int = 100):
+        """Crea un detector sin entrenar.
+
+        Args:
+            contamination: Proporción esperada de anomalías (0.0-0.5).
+            n_estimators: Número de árboles de aislamiento.
+        """
         self.contamination  = contamination
         self.n_estimators   = n_estimators
         self._model: Optional[IsolationForest] = None
@@ -50,12 +71,23 @@ class AnomalyDetector:
 
     @property
     def is_trained(self) -> bool:
+        """True si el modelo ya fue entrenado (o cargado desde disco)."""
         return self._is_trained
 
     def train(self, temperatures: list[float]) -> dict:
-        """
-        Entrena el modelo con una lista de temperaturas (°C).
-        Mínimo recomendado: 50 muestras para un resultado estable.
+        """Entrena el modelo con una lista de temperaturas (°C).
+
+        Mínimo recomendado: 50 muestras para un resultado estable. Tras entrenar
+        guarda el detector en ``MODEL_PATH`` (los fallos de escritura solo avisan).
+
+        Args:
+            temperatures: Temperaturas en °C (mínimo absoluto: 10 muestras).
+
+        Returns:
+            ``{"trained": True, "samples": int, "stats": {mean, std, min, max, p5, p95}}``.
+
+        Raises:
+            ValueError: Si hay menos de 10 muestras.
         """
         if len(temperatures) < 10:
             raise ValueError(f"Se necesitan al menos 10 muestras (recibidas: {len(temperatures)})")
@@ -92,14 +124,17 @@ class AnomalyDetector:
         return {"trained": True, "samples": self._n_samples, "stats": self._feature_stats}
 
     def predict(self, temperature_c: float) -> dict:
-        """
-        Predice si una temperatura es anómala.
+        """Predice si una temperatura es anómala.
+
+        Args:
+            temperature_c: Temperatura en °C a evaluar.
 
         Returns:
-          is_anomaly        → bool
-          anomaly_score     → float (más negativo = más anómalo, rango aprox [-0.5, 0.5])
-          failure_prob      → float [0.0, 1.0] — probabilidad normalizada de fallo
-          interpretation    → str — explicación legible
+            Diccionario con ``temperature_c``, ``is_anomaly`` (bool),
+            ``anomaly_score`` (float; más negativo = más anómalo, rango aprox.
+            [-0.5, 0.5]), ``failure_prob`` (float en [0, 1], score normalizado),
+            ``interpretation`` (texto legible) y ``model_stats``. Si el modelo no
+            está entrenado devuelve ``{"error": "..."}``.
         """
         if not self._is_trained or self._model is None:
             return {"error": "Modelo no entrenado. Llama primero a POST /model/train"}
@@ -135,7 +170,11 @@ class AnomalyDetector:
         }
 
     def load_from_disk(self) -> bool:
-        """Intenta cargar un modelo previamente entrenado desde disco."""
+        """Intenta cargar un modelo previamente entrenado desde ``MODEL_PATH``.
+
+        Returns:
+            True si se cargó correctamente; False si no existe o falla la carga.
+        """
         try:
             if MODEL_PATH.exists():
                 with open(MODEL_PATH, "rb") as f:
@@ -153,4 +192,5 @@ class AnomalyDetector:
 
 # Singleton — se comparte entre todos los workers de FastAPI
 detector = AnomalyDetector(contamination=0.1)
+"""Instancia global del detector que usa la API (se intenta cargar desde disco al importar)."""
 detector.load_from_disk()

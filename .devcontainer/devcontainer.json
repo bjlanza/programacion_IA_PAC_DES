@@ -1,6 +1,6 @@
 {
   "name": "ILERNA - Programación IA - PAC DES",
-  "initializeCommand": "[ -f .devcontainer/.env ] || cp .devcontainer/.env.example .devcontainer/.env",
+  "initializeCommand": "sh .devcontainer/init_env.sh",
   "dockerComposeFile": "docker-compose.yml",
   "service": "workspace",
   "workspaceFolder": "/workspaces/${localWorkspaceFolderBasename}",
@@ -54,11 +54,16 @@
     19090,
     8000,
     8501,
+    8001,
     8888
   ],
   "portsAttributes": {
     "8501": {
       "label": "Web Streamlit (dashboard)",
+      "onAutoForward": "notify"
+    },
+    "8001": {
+      "label": "Documentación (MkDocs)",
       "onAutoForward": "notify"
     },
     "8000": {

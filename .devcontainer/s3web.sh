@@ -1,5 +1,11 @@
 #!/usr/bin/env bash
+# ─────────────────────────────────────────────
 # s3web.sh — Cliente web S3 (s3manager) para explorar el bucket de RustFS desde el navegador.
+#
+# Qué hace: arranca/para/consulta un contenedor Docker `s3web` (cloudlena/s3manager)
+#           conectado a RustFS (S3) que sirve una web de solo lectura.
+# Uso:      bash .devcontainer/s3web.sh [start|stop|status]   (alias `s3web`; por defecto: start)
+# Variables: S3_ACCESS_KEY, S3_SECRET_KEY (credenciales de RustFS); puerto web 19002.
 #
 # Por qué existe: la consola propia de RustFS (:19001) falla en Codespaces con
 # SignatureDoesNotMatch (el navegador firma con la URL del proxy). s3manager firma las
@@ -11,6 +17,7 @@
 # Uso:  bash .devcontainer/s3web.sh [start|stop|status]     (por defecto: start)
 # Web:  puerto 19002 (pestaña Ports de Codespaces) — solo lectura (ALLOW_DELETE=false)
 #       Comparte la red del devcontainer: no publica puertos en el host.
+# ─────────────────────────────────────────────
 # ── Entorno Python (uv): usa el venv del proyecto aunque el PATH no lo incluya ──
 # En el devcontainer remoteEnv ya lo añade al PATH; esto cubre shells sin ese entorno.
 _ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

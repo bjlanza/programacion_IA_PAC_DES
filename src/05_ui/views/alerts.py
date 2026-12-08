@@ -1,4 +1,11 @@
-"""Pestaña ⚠️ Alertas: eventos con avg > umbral."""
+"""Pestaña ⚠️ Alertas: eventos con avg > umbral.
+
+Vista del dashboard Streamlit (src/05_ui/app.py). Lista las ventanas de 1 min
+cuya media superó ``ALERT_THRESHOLD`` con un scatter, un timeline tipo Gantt,
+la distribución por hora del día y una tabla descargable en CSV.
+
+Datos: ``datasources.query_alerts`` (InfluxDB, hot path). Se refresca automáticamente.
+"""
 
 import pandas as pd
 import plotly.express as px
@@ -13,6 +20,7 @@ from datasources import (
 
 
 def render() -> None:
+    """Dibuja la pestaña de alertas; si la consulta a InfluxDB falla, muestra un error y no pinta nada más."""
     alert_range = st.slider("Buscar alertas en los últimos (min)", 10, 1440, 120, key="alert_range")
     try:
         alerts_df = query_alerts(alert_range)

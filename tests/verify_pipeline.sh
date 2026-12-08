@@ -1,6 +1,16 @@
 #!/usr/bin/env bash
+# ─────────────────────────────────────────────
 # verify_pipeline.sh — Verificación rápida del estado del pipeline
-# Uso: bash tests/verify_pipeline.sh
+#
+# Qué hace: comprueba, con contadores OK/AVISO/FALLO, los jobs Flink, los mensajes por
+#           topic de Redpanda, la hash-chain (sensors_verified / sensors_invalid),
+#           los datos de InfluxDB (machine_stats), los ficheros del cold path en
+#           RustFS (JSON y Parquet) y la API FastAPI.
+# Uso:      bash tests/verify_pipeline.sh   (alias `verify` en el devcontainer, con el
+#           pipeline levantado)
+# Variables: ninguna propia; usa el venv .venv si existe y los contenedores Docker
+#           (redpanda, jobmanager) resueltos por etiqueta de docker compose.
+# ─────────────────────────────────────────────
 # ── Entorno Python (uv): usa el venv del proyecto aunque el PATH no lo incluya ──
 # En el devcontainer remoteEnv ya lo añade al PATH; esto cubre shells sin ese entorno.
 _ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

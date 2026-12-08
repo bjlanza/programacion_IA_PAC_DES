@@ -1,4 +1,12 @@
-"""Pestaña 🏥 Pipeline Health: servicios, jobs Flink y topics Kafka."""
+"""Pestaña 🏥 Pipeline Health: servicios, jobs Flink y topics Kafka.
+
+Vista del dashboard Streamlit (src/05_ui/app.py). Comprueba por HTTP FastAPI,
+InfluxDB, Flink y RustFS, lista los jobs de Flink con su estado, la existencia de
+los topics 'sensors_raw', 'sensors_clean', 'sensors_verified' y 'sensors_invalid',
+y los recursos del clúster Flink. Se refresca automáticamente.
+
+Variables de entorno (vía settings.py): INFLUX_URL, S3_ENDPOINT, FASTAPI_URL, FLINK_URL.
+"""
 
 import pandas as pd
 import requests
@@ -17,6 +25,7 @@ from datasources import (
 
 
 def render() -> None:
+    """Dibuja la pestaña: servicios, jobs Flink, topics Kafka y recursos de Flink."""
     st.subheader("🏥 Estado del Pipeline")
 
     if st.button("🔄 Actualizar estado", key="refresh_health"):
@@ -61,6 +70,7 @@ def render() -> None:
         jobs_df = pd.DataFrame(jobs)
         # Colorear estado
         def _color_estado(val):
+            """Estilo CSS de la celda de estado: verde si RUNNING, rojo si FAILED/CANCELED."""
             if val == "RUNNING":
                 return "background-color: #1a4a1a; color: #4caf50"
             if val in ("FAILED", "CANCELED"):

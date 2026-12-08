@@ -4,6 +4,13 @@ transformations.py — Funciones de transformación de temperatura del pipeline.
 Estas son las mismas conversiones que usa el job Flink (flink_normalization_job.py)
 expuestas como funciones Python puras para uso en notebooks, tests y FastAPI.
 
+Posición en el pipeline:
+  Librería offline (no se ejecuta como servicio). Equivale a la etapa
+  'sensors_raw' → 'sensors_clean' de Flink: conversión a °C y descarte de
+  valores fuera del rango físico (-50 … 200 °C).
+
+Variables de entorno: ninguna. Entradas/salidas: solo dicts Python en memoria.
+
 Uso:
     from src.processing.transformations import to_celsius, normalize_record
 
@@ -83,6 +90,9 @@ def normalize_record(record: dict[str, Any]) -> dict[str, Any] | None:
 
 def normalize_batch(records: list[dict[str, Any]]) -> tuple[list[dict], list[dict]]:
     """Procesa un batch de registros raw.
+
+    Args:
+        records: Lista de mensajes de sensors_raw.
 
     Returns:
         (clean_records, invalid_records) — listas de registros válidos e inválidos.

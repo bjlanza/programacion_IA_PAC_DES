@@ -1,4 +1,14 @@
-"""Pestaña 🗄️ Lambda Query: InfluxDB (hot) + RustFS (cold) vía DuckDB."""
+"""Pestaña 🗄️ Lambda Query: InfluxDB (hot) + RustFS (cold) vía DuckDB.
+
+Vista del dashboard Streamlit (src/05_ui/app.py), bajo demanda (botón). Une la
+capa rápida (medias de 1 min en InfluxDB) con la capa histórica (NDJSON o Parquet
+en RustFS) mediante una query federada ``UNION ALL`` de DuckDB, y muestra la
+proporción hot/cold, una gráfica unificada, estadísticas por fuente/máquina y el
+desglose por partición.
+
+Datos: ``datasources.query_history``, ``query_cold_path``, ``query_cold_parquet``
+y ``query_lambda_federated``. El Parquet requiere haber ejecutado el alias ``compact``.
+"""
 
 import time
 
@@ -21,6 +31,7 @@ from datasources import (
 
 
 def render() -> None:
+    """Dibuja la pestaña y, al pulsar el botón, ejecuta y representa la query federada Lambda."""
     st.subheader("🗄️ Arquitectura Lambda — Query Federada con DuckDB")
     st.markdown("""
     **Concepto:** Los datos fluyen por dos caminos paralelos:

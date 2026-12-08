@@ -1,10 +1,19 @@
 #!/usr/bin/env bash
-# download_flink_jars.sh
-# Descarga dependencias Flink y configura el plugin S3 para RustFS.
-# Ejecutar UNA VEZ dentro del contenedor jobmanager:
+# ─────────────────────────────────────────────
+# download_flink_jars.sh — Descarga dependencias Flink y configura el plugin S3 para RustFS
+#
+# Qué hace: descarga el conector SQL de Kafka a /opt/flink/lib, instala el plugin
+#           flink-s3-fs-hadoop (desde /opt/flink/opt o Maven), añade el endpoint de
+#           RustFS a flink-conf.yaml y se asegura de que hay python/python3 para PyFlink.
+#           Es idempotente: omite lo que ya existe.
+# Uso:      ejecutar UNA VEZ dentro del contenedor jobmanager:
 #
 #   docker exec -it $(docker ps -qf "label=com.docker.compose.service=jobmanager") \
 #     bash /opt/flink/jobs/download_flink_jars.sh
+#
+#           Después reiniciar el JobManager para cargar el plugin S3.
+# Variables: ninguna (versiones y rutas fijadas dentro del script: FLINK_VERSION=1.18.1)
+# ─────────────────────────────────────────────
 
 set -euo pipefail
 

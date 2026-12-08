@@ -49,3 +49,7 @@ htmlcov/
 
 # Credenciales del stack (copia local generada desde .devcontainer/.env.example)
 .devcontainer/.env
+
+# Documentación web generada (MkDocs): se publica con GitHub Actions, no se versiona
+site/
+.cache/

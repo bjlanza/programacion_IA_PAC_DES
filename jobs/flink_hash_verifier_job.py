@@ -21,11 +21,17 @@ Estado Flink:
 Ejecutar en el contenedor jobmanager:
   flink run -py /opt/flink/jobs/flink_hash_verifier_job.py
 
+Posición en el pipeline:
+  Kafka 'sensors_raw' → **este job** (paralelo a la normalización) →
+  'sensors_verified' (íntegros) y 'sensors_invalid' (DLQ, cadena rota).
+  El dashboard Streamlit (pestaña Hash Chain) lee ambos topics.
+
 Variables de entorno:
   KAFKA_BROKER    (default: redpanda:29092)
   KAFKA_INPUT     (default: sensors_raw)
   KAFKA_VERIFIED  (default: sensors_verified)
   KAFKA_DLQ       (default: sensors_invalid)
+  LOG_LEVEL       (default: INFO)
 """
 
 import hashlib
@@ -58,11 +64,13 @@ KAFKA_VERIFIED = os.getenv("KAFKA_VERIFIED", "sensors_verified")
 KAFKA_DLQ      = os.getenv("KAFKA_DLQ",      "sensors_invalid")
 
 GENESIS_HASH = "0" * 64
+"""``prev_hash`` esperado para el primer mensaje de cada dispositivo (64 ceros)."""
 
 # Campos añadidos por el bridge DESPUÉS de que el simulador firmó el mensaje.
 # Deben excluirse del hash para que la verificación coincida con la firma original.
 BRIDGE_ADDED_FIELDS = {"_ingested_at", "_mqtt_topic", "_mqtt_qos"}
 EXCLUDE_FROM_HASH   = {"hash", "prev_hash"} | BRIDGE_ADDED_FIELDS
+"""Campos que no participan en el hash (``hash``, ``prev_hash`` y los del bridge)."""
 
 
 def compute_hash(payload: dict, prev_hash: str) -> str:
@@ -71,6 +79,13 @@ def compute_hash(payload: dict, prev_hash: str) -> str:
     El simulador firma con todos los campos excepto 'hash' y 'prev_hash'.
     El bridge añade _ingested_at/_mqtt_topic/_mqtt_qos después de la firma,
     por lo que también se excluyen aquí para que el resultado sea idéntico.
+
+    Args:
+        payload: Mensaje de ``sensors_raw`` ya decodificado.
+        prev_hash: Hash del mensaje anterior del mismo dispositivo.
+
+    Returns:
+        Digest SHA256 en hexadecimal (64 caracteres).
     """
     content = {k: v for k, v in payload.items() if k not in EXCLUDE_FROM_HASH}
     raw = json.dumps(content, sort_keys=True) + prev_hash
@@ -78,8 +93,8 @@ def compute_hash(payload: dict, prev_hash: str) -> str:
 
 
 class HashChainVerifier(KeyedProcessFunction):
-    """
-    Función stateful keyed por device_id.
+    """Función stateful keyed por device_id que verifica la hash-chain.
+
     Para cada mensaje:
       1. Recupera el último hash válido del estado (o GENESIS si es el primero).
       2. Recomputa el hash esperado con SHA256.
@@ -88,10 +103,27 @@ class HashChainVerifier(KeyedProcessFunction):
     """
 
     def open(self, runtime_context):
+        """Inicializa el estado Flink ``last_valid_hash`` (ValueState de tipo STRING).
+
+        Args:
+            runtime_context: Contexto de ejecución de Flink para este operador.
+        """
         descriptor = ValueStateDescriptor("last_valid_hash", Types.STRING())
         self.last_hash_state = runtime_context.get_state(descriptor)
 
     def process_element(self, raw_msg: str, ctx):
+        """Verifica un mensaje y lo etiqueta como ``"ok"`` o ``"dlq"``.
+
+        Args:
+            raw_msg: Mensaje JSON en texto, tal como llega de ``sensors_raw``.
+            ctx: Contexto del ``KeyedProcessFunction`` (no se usa).
+
+        Yields:
+            Tuplas ``(etiqueta, texto)``: ``("ok", mensaje_original)`` si la
+            cadena es íntegra, o ``("dlq", json_con_reason)`` si el JSON es
+            inválido, el ``prev_hash`` no coincide con el estado o el ``hash``
+            es incorrecto.
+        """
         try:
             data = json.loads(raw_msg)
         except json.JSONDecodeError:
@@ -128,6 +160,7 @@ class HashChainVerifier(KeyedProcessFunction):
 
 
 def main():
+    """Construye y lanza el job: KafkaSource ``sensors_raw`` → key_by device_id → verificador → dos KafkaSink."""
     env = StreamExecutionEnvironment.get_execution_environment()
     env.set_parallelism(1)
 
@@ -142,6 +175,7 @@ def main():
     )
 
     def _kafka_sink(topic: str) -> KafkaSink:
+        """Crea un KafkaSink (texto, at-least-once) hacia ``topic``."""
         return (
             KafkaSink.builder()
             .set_bootstrap_servers(KAFKA_BROKER)

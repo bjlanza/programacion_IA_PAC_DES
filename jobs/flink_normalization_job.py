@@ -23,12 +23,17 @@ Criterios de invalidez (cualquiera es suficiente):
 Ejecutar en el contenedor jobmanager:
   flink run -py /opt/flink/jobs/flink_normalization_job.py
 
+Posición en el pipeline:
+  Kafka 'sensors_raw' → **este job** → 'sensors_clean' (hot path hacia
+  flink_analytics_job.py y kafka_to_rustfs.py) y 'sensors_invalid' (DLQ).
+
 Variables de entorno:
   KAFKA_BROKER   (default: redpanda:29092)
   KAFKA_INPUT    (default: sensors_raw)
   KAFKA_OUTPUT   (default: sensors_clean)
   KAFKA_DLQ      (default: sensors_invalid)
   KAFKA_GROUP    (default: flink-normalization)
+  LOG_LEVEL      (default: INFO)
 """
 
 import logging
@@ -52,16 +57,26 @@ KAFKA_DLQ    = os.getenv("KAFKA_DLQ",   "sensors_invalid")
 KAFKA_GROUP  = os.getenv("KAFKA_GROUP",  "flink-normalization")
 
 TEMP_MIN_C = -50.0
+"""Temperatura mínima válida (°C); por debajo el mensaje va a la DLQ."""
 TEMP_MAX_C = 200.0
+"""Temperatura máxima válida (°C); por encima el mensaje va a la DLQ."""
 
 
 # ── UDF: Conversión de unidades ───────────────────────────────
 
 @udf(result_type=DataTypes.DOUBLE())
 def to_celsius(temperature: float, unit: str) -> float:
-    """
-    Convierte temperatura de F o K a Celsius.
-    Devuelve None si los argumentos son None (propagación segura).
+    """UDF de Flink: convierte una temperatura de F o K a Celsius.
+
+    Cualquier unidad distinta de "F" o "K" se trata como Celsius (paso directo);
+    el filtrado de unidades inválidas se hace antes en el SQL.
+
+    Args:
+        temperature: Valor numérico en la unidad de origen.
+        unit: Unidad de origen ("C", "F" o "K", insensible a mayúsculas).
+
+    Returns:
+        Temperatura en °C, o ``None`` si algún argumento es ``None``.
     """
     if temperature is None or unit is None:
         return None
@@ -76,6 +91,10 @@ def to_celsius(temperature: float, unit: str) -> float:
 # ── Main ──────────────────────────────────────────────────────
 
 def main():
+    """Define las tablas Kafka (raw, clean, DLQ) y lanza un StatementSet con los dos INSERT (válidos / inválidos).
+
+    Bloquea esperando el resultado del job.
+    """
     env   = StreamExecutionEnvironment.get_execution_environment()
     t_env = StreamTableEnvironment.create(env)
 

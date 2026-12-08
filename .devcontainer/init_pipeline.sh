@@ -1,7 +1,18 @@
 #!/usr/bin/env bash
+# ─────────────────────────────────────────────
 # init_pipeline.sh — Inicializa topics Kafka, bucket RustFS, jobs Flink y aliases
-# Ejecutar manualmente tras confirmar que la infraestructura está healthy:
-#   source .devcontainer/init_pipeline.sh
+#
+# Qué hace: (1) recrea los topics Kafka de Redpanda, (2) crea el bucket de RustFS y
+#           purga datos con esquema antiguo, (3) lanza los jobs Flink (normalización,
+#           analítica, hash-chain) en el jobmanager, (4) arranca rustfs-writer (cold path),
+#           instala opcionalmente el AWS CLI (setup_s3_cli.sh) y define los aliases de
+#           desarrollo (sim, bridge, api, ui, compact, verify, ...). Escribe en /tmp/*.log.
+# Uso:      source .devcontainer/init_pipeline.sh    (con `source`, para que los aliases
+#           queden activos en la shell; ejecutar tras confirmar que la infraestructura
+#           está healthy, p. ej. tras start.sh)
+# Variables: SIM_CHAIN_STATE (fichero de estado de la cadena de hashes a borrar,
+#           por defecto /tmp/sim_chain_state.json)
+# ─────────────────────────────────────────────
 # ── Entorno Python (uv): usa el venv del proyecto aunque el PATH no lo incluya ──
 # En el devcontainer remoteEnv ya lo añade al PATH; esto cubre shells sin ese entorno.
 _ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -302,6 +313,13 @@ alias compact='python src/03_storage/compact_to_parquet.py'
 alias s3web='bash /workspaces/programacion_IA_PAC_DES/.devcontainer/s3web.sh'
 alias api='uvicorn src.api.main:app --host 0.0.0.0 --port 8000 --reload'
 alias ui='streamlit run src/05_ui/app.py --server.port 8501'
+# docs: enlaza la web con el repositorio de este Codespace (GITHUB_REPOSITORY), sea cual sea
+docs() { (
+  if [ -n "${GITHUB_REPOSITORY:-}" ]; then
+    export REPO_NAME="${GITHUB_REPOSITORY}" REPO_URL="${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY}" EDIT_URI="edit/main/docs/"
+  fi
+  NO_MKDOCS_2_WARNING=1 DISABLE_MKDOCS_2_WARNING=true mkdocs serve -a 0.0.0.0:8001 "$@"
+); }
 alias nb='jupyter lab --ip=0.0.0.0 --port=8888 --no-browser --ServerApp.token="" --ServerApp.password="" --NotebookApp.token="" --NotebookApp.password=""'
 resources() {
   echo "=== Host (Codespaces) ==="
@@ -338,6 +356,7 @@ alias aliases='echo "
   dc             → docker compose del proyecto (ej.: dc ps, dc logs grafana, dc restart grafana)
   api            → FastAPI en :8000
   ui             → Streamlit dashboard en :8501
+  docs           → Documentación web (MkDocs) en :8001
   nb             → JupyterLab en :8888
   flink-run      → flink run dentro del jobmanager
   flink-list     → Lista jobs Flink (JSON raw)
@@ -374,8 +393,9 @@ echo -e "║  ${CYAN}🔵${NC} Grafana           → http://localhost:13000     
 echo -e "║  ${CYAN}🔵${NC} Prometheus        → http://localhost:19090       ║"
 echo    "║  ⚪ FastAPI           → http://localhost:8000       ║"
 echo    "║  ⚪ Streamlit         → http://localhost:8501       ║"
+echo    "║  ⚪ Documentación     → http://localhost:8001       ║"
 echo    "║  ⚪ Jupyter           → http://localhost:8888       ║"
 echo "╚══════════════════════════════════════════════════════╝"
 echo ""
-echo "    Aliases disponibles: sim | bridge | rustfs-writer | rustfs-status | rustfs-log | compact | s3 | s3web | dps | dc | api | ui | nb | flink-run | flink-list | flink-jobs | flink-restart | mqtt-sub | prom-targets | verify | aliases"
+echo "    Aliases disponibles: sim | bridge | rustfs-writer | rustfs-status | rustfs-log | compact | s3 | s3web | dps | dc | api | ui | docs | nb | flink-run | flink-list | flink-jobs | flink-restart | mqtt-sub | prom-targets | verify | aliases"
 echo ""

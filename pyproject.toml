@@ -53,7 +53,17 @@ dev = [
     "pytest",
     "pyflakes",
 ]
+# Documentación web (MkDocs Material). Se instala por defecto con `uv sync` (ver default-groups).
+# mkdocstrings analiza el código de forma estática: no necesita las dependencias de ejecución.
+docs = [
+    "mkdocs-material",
+    "mkdocstrings[python]",
+    "mkdocs-jupyter",
+    "mkdocs-gen-files",
+]
 
 [tool.uv]
 # No es un paquete instalable: solo gestiona el entorno (.venv) del workspace.
 package = false
+# `uv sync` instala runtime + dev + docs. En CI de Pages: `uv sync --frozen --only-group docs`.
+default-groups = ["dev", "docs"]

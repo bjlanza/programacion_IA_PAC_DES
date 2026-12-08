@@ -1,4 +1,13 @@
-"""Pestaña 🔐 Hash Chain: integridad SHA256 por dispositivo."""
+"""Pestaña 🔐 Hash Chain: integridad SHA256 por dispositivo.
+
+Vista del dashboard Streamlit (src/05_ui/app.py). Muestra cuántos mensajes
+verificó el job Flink de hash-chain ('sensors_verified'), cuántos fueron a la
+DLQ ('sensors_invalid'), una estimación de integridad y gráficos de los motivos
+de rechazo y de los dispositivos afectados.
+
+Datos: ``datasources.get_verified_count``, ``get_dlq_total`` y ``get_dlq_messages``
+(Kafka/Redpanda). Se refresca automáticamente.
+"""
 
 import pandas as pd
 import plotly.express as px
@@ -12,9 +21,11 @@ from datasources import (
 
 # Mensajes de la DLQ que se leen y muestran (los más recientes)
 DLQ_MAX_MENSAJES = 100
+"""Número máximo de mensajes recientes de la DLQ que se leen y muestran."""
 
 
 def render() -> None:
+    """Dibuja la pestaña: métricas de integridad, últimos rechazos de la DLQ y explicación del algoritmo."""
     st.subheader("🔐 Integridad de Mensajes — Hash Chain SHA256")
     st.markdown("""
     Cada sensor firma sus mensajes con una cadena SHA256: cada hash incluye el hash anterior,

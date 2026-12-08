@@ -18,9 +18,17 @@ Ejecutar en el contenedor jobmanager:
   flink run -py /opt/flink/jobs/flink_analytics_job.py \\
     --jarfile /opt/flink/lib/flink-sql-connector-kafka-3.1.0-1.18.jar
 
+Posición en el pipeline:
+  Kafka 'sensors_clean' → **este job** → InfluxDB (bucket 'sensores',
+  measurement 'machine_stats' con tag device_id y campos avg_temp_c, max_temp_c,
+  count y alert). Es el hot path que consumen la API, Streamlit y Grafana.
+  Se lanza también desde .devcontainer/init_pipeline.sh.
+
 Variables de entorno:
-  KAFKA_BROKER, INFLUX_URL, INFLUX_TOKEN, INFLUX_ORG, INFLUX_BUCKET
-  ALERT_THRESHOLD (default: 80.0)
+  KAFKA_BROKER (redpanda:29092), KAFKA_INPUT (sensors_clean),
+  KAFKA_GROUP (flink-analytics), INFLUX_URL (http://influxdb:8086),
+  INFLUX_TOKEN, INFLUX_ORG (ilerna), INFLUX_BUCKET (sensores),
+  ALERT_THRESHOLD (default: 80.0), LOG_LEVEL (INFO)
 """
 
 import logging
@@ -50,6 +58,7 @@ INFLUX_ORG    = os.getenv("INFLUX_ORG",    "ilerna")
 INFLUX_BUCKET = os.getenv("INFLUX_BUCKET", "sensores")
 
 ALERT_THRESHOLD = float(os.getenv("ALERT_THRESHOLD", "80.0"))
+"""Umbral (°C): si la media de la ventana lo supera, se escribe ``alert=1``."""
 
 
 # ── Sink: escribe en InfluxDB vía HTTP Line Protocol ─────────
@@ -64,14 +73,30 @@ class InfluxDBWriter(MapFunction):
     """
 
     def __init__(self, url: str, token: str, org: str, bucket: str, threshold: float):
+        """Prepara la URL de escritura de InfluxDB (``/api/v2/write``, precisión en segundos).
+
+        Args:
+            url: URL base de InfluxDB (p. ej. ``http://influxdb:8086``).
+            token: Token de la API de InfluxDB.
+            org: Organización de InfluxDB.
+            bucket: Bucket destino.
+            threshold: Umbral (°C) a partir del cual ``alert`` vale 1.
+        """
         self._url       = f"{url}/api/v2/write?org={org}&bucket={bucket}&precision=s"
         self._token     = token
         self._threshold = threshold
 
     def map(self, value):
-        """
-        value es una Row con:
-          device_id, window_start, window_end, avg_temp_c, max_temp_c, count_readings
+        """Escribe una ventana de 1 minuto en InfluxDB (Line Protocol por HTTP).
+
+        Los errores de red o HTTP solo se registran en el log; no detienen el job.
+
+        Args:
+            value: Row con ``device_id``, ``window_start``, ``window_end``,
+                ``avg_temp_c``, ``max_temp_c`` y ``count_readings``.
+
+        Returns:
+            La misma fila de entrada (se imprime después con ``print()``).
         """
         device_id    = value[0]
         window_start = value[1]   # datetime
@@ -122,6 +147,7 @@ class InfluxDBWriter(MapFunction):
 # ── Main ──────────────────────────────────────────────────────
 
 def main():
+    """Construye y lanza el job: tabla Kafka con watermark de 10 s, ventana Tumble de 1 min por device_id y sink a InfluxDB."""
     env   = StreamExecutionEnvironment.get_execution_environment()
     t_env = StreamTableEnvironment.create(env)
 

@@ -81,6 +81,7 @@ Sistema de telemetría IoT con procesamiento en tiempo real para monitorización
 | Flink JobManager | 18081          | Cluster Flink (REST + UI)      | —                           |
 | InfluxDB         | 18086          | Base de datos de series temp.  | admin / Ilerna_Programaci0n |
 | Streamlit        | 8501          | Dashboard interactivo          | —                           |
+| Documentación (MkDocs) | 8001    | Esta documentación en local (alias `docs`) | —              |
 | JupyterLab       | 8888          | Notebooks de análisis          | —                           |
 | RustFS (S3)      | 19000 / 19001  | S3 API / Consola web (host `rustfs`) | admin / Ilerna_Programaci0n |
 | S3 Web (s3manager) | 19002        | Navegador del bucket, solo lectura (lo lanza `init_pipeline.sh`) | — |
@@ -223,7 +224,7 @@ Esto:
 - Arranca el **rustfs-writer** (cold path Python)
 - Prepara las **herramientas S3** opcionales: AWS CLI con la función `s3` y el cliente web en el puerto 19002
   (si alguna falla, solo avisa)
-- Añade **aliases de desarrollo** al shell (`sim`, `bridge`, `api`, `ui`, `nb`, `flink-list`, `dps`, `dc`, ...)
+- Añade **aliases de desarrollo** al shell (`sim`, `bridge`, `api`, `ui`, `docs`, `nb`, `flink-list`, `dps`, `dc`, ...)
 
 > Lánzalo con `source` (no con `bash`) para que los aliases funcionen ya en esa terminal.
 > Si lo lanzaste con `bash`, ejecuta `source ~/.bashrc` o abre una terminal nueva.
@@ -313,6 +314,7 @@ Desde la pestaña **Ports** de Codespaces:
 | Interfaz          | Puerto | Descripción                    |
 |-------------------|--------|--------------------------------|
 | Streamlit         | 8501  | Dashboard principal            |
+| Documentación     | 8001  | Web MkDocs (alias `docs`)      |
 | FastAPI docs      | 8000  | API interactiva (`/docs`)      |
 | Grafana           | 13000  | Dashboards (sin login)         |
 | Prometheus        | 19090  | Métricas (`/targets` y dashboard "Salud del pipeline" en Grafana; alias `prom-targets`) |
@@ -331,6 +333,18 @@ nb
 ```
 
 El notebook cubre: hot path (InfluxDB), cold path (RustFS NDJSON vía DuckDB), Lambda Query (UNION ALL), entrenamiento IsolationForest y verificación de hash-chain.
+
+## Documentación web
+
+La documentación (`docs/`, *docstrings* del código, notebooks y cabeceras de los scripts) se
+genera con MkDocs Material. Un workflow de GitHub Actions (`.github/workflows/docs.yml`) la valida
+en cada *push* y, en `main`, la publica en la página de GitHub Pages de este repositorio
+(`https://<usuario-u-organización>.github.io/<repositorio>/`) si el repositorio tiene la variable
+`PUBLICAR_DOCS=true`. La configuración de cada repositorio está en [docs/publicacion.md](docs/publicacion.md).
+
+En el Codespace puedes verla en local, con recarga automática, con el alias `docs`
+(puerto **8001**, equivale a `mkdocs serve -a 0.0.0.0:8001`). Detalles en
+[docs/publicacion.md](docs/publicacion.md).
 
 ## Resolución de problemas
 

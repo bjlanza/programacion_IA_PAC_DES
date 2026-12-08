@@ -17,9 +17,18 @@ Schema publicado:
     "hash":        "def456..."    ← SHA256(payload_sin_hash + prev_hash)
   }
 
+Posición en el pipeline:
+  **este simulador** → MQTT (mosquitto:1883, topic 'sensors/telemetry')
+    → mqtt_to_redpanda_bridge → Kafka 'sensors_raw' → Flink
+
 Uso:
-  python src/01_ingestion/sensor_simulator.py [--machines N] [--interval S] [--fault-rate F]
-                                              [--reset-chain]
+  alias ``sim`` (devcontainer: 5 máquinas, fault-rate 0.1) o
+  ``python src/01_ingestion/sensor_simulator.py --machines N --interval S --fault-rate F --once --reset-chain``
+  (todas las opciones son opcionales)
+
+Variables de entorno:
+  MQTT_HOST (mosquitto), MQTT_PORT (1883), MQTT_TOPIC (sensors/telemetry),
+  SIM_CHAIN_STATE (/tmp/sim_chain_state.json), LOG_LEVEL (INFO).
 
 Persistencia de la cadena:
   El último hash de cada dispositivo se guarda en un JSON (env SIM_CHAIN_STATE,
@@ -53,6 +62,7 @@ MQTT_PORT  = int(os.getenv("MQTT_PORT", "1883"))
 MQTT_TOPIC = os.getenv("MQTT_TOPIC", "sensors/telemetry")
 
 MACHINE_PROFILES = {
+    # Perfil por máquina: temperatura base (°C) y amplitud de la sinusoide (periodo 120 s)
     "machine-001": {"base_c": 65.0, "amplitude": 8.0},
     "machine-002": {"base_c": 75.0, "amplitude": 10.0},
     "machine-003": {"base_c": 55.0, "amplitude": 5.0},
@@ -61,8 +71,11 @@ MACHINE_PROFILES = {
 }
 
 UNITS = ["C", "F", "K"]
+"""Unidades en las que se publica cada lectura (se elige una al azar)."""
 GENESIS_HASH = "0" * 64   # hash inicial de la cadena (bloque génesis)
+"""Valor de ``prev_hash`` del primer mensaje de cada dispositivo (64 ceros)."""
 CHAIN_STATE_FILE = os.getenv("SIM_CHAIN_STATE", "/tmp/sim_chain_state.json")
+"""Ruta del JSON donde se persiste el último hash por dispositivo."""
 
 _running = True
 # Estado de la cadena de hashes por dispositivo (en memoria del simulador)
@@ -70,6 +83,7 @@ _chain_state: dict[str, str] = {}   # device_id → último hash publicado
 
 
 def signal_handler(sig, frame):
+    """Manejador de SIGINT/SIGTERM: pone ``_running`` a False para parar el bucle de ``run``."""
     global _running
     log.info("Señal recibida, deteniendo simulador...")
     _running = False
@@ -78,10 +92,17 @@ def signal_handler(sig, frame):
 # ── Hash-Chaining ─────────────────────────────────────────────
 
 def compute_hash(payload: dict, prev_hash: str) -> str:
-    """
-    Calcula SHA256 del contenido del mensaje + prev_hash.
+    """Calcula SHA256 del contenido del mensaje + prev_hash.
+
     Los campos 'hash' y 'prev_hash' se excluyen del cálculo para evitar
     circularidad. El sort_keys garantiza determinismo independiente del orden.
+
+    Args:
+        payload: Mensaje del sensor (puede contener ya 'hash'/'prev_hash').
+        prev_hash: Hash del mensaje anterior del mismo dispositivo.
+
+    Returns:
+        Digest SHA256 en hexadecimal (64 caracteres).
     """
     content = {k: v for k, v in payload.items() if k not in ("hash", "prev_hash")}
     raw = json.dumps(content, sort_keys=True) + prev_hash
@@ -95,6 +116,15 @@ def sign_message(payload: dict, device_id: str, advance: bool = True) -> dict:
     mensaje se encadenará a este. Con advance=False el mensaje se firma pero la
     cadena NO avanza; se usa para mensajes que el bridge va a rechazar (Flink
     nunca los verá, así que no deben formar parte de la cadena).
+
+    Args:
+        payload: Mensaje a firmar (se modifica in situ).
+        device_id: Dispositivo cuyo estado de cadena se usa.
+        advance: Si es True, el hash resultante pasa a ser el ``prev_hash``
+            del siguiente mensaje.
+
+    Returns:
+        El mismo ``payload`` con los campos ``prev_hash`` y ``hash`` añadidos.
     """
     prev_hash = _chain_state.get(device_id, GENESIS_HASH)
     payload["prev_hash"] = prev_hash
@@ -107,7 +137,14 @@ def sign_message(payload: dict, device_id: str, advance: bool = True) -> dict:
 # ── Persistencia del estado de la cadena ──────────────────────
 
 def load_chain_state(path: str | None = None) -> dict[str, str]:
-    """Lee el estado guardado. Si el fichero no existe o está corrupto, {} (GENESIS)."""
+    """Lee el estado guardado. Si el fichero no existe o está corrupto, {} (GENESIS).
+
+    Args:
+        path: Ruta del JSON; por defecto ``CHAIN_STATE_FILE``.
+
+    Returns:
+        Diccionario ``device_id → último hash``.
+    """
     path = path or CHAIN_STATE_FILE
     try:
         with open(path, encoding="utf-8") as f:
@@ -122,7 +159,12 @@ def load_chain_state(path: str | None = None) -> dict[str, str]:
 
 
 def save_chain_state(path: str | None = None) -> None:
-    """Guarda _chain_state de forma atómica (fichero temporal + rename)."""
+    """Guarda _chain_state de forma atómica (fichero temporal + rename).
+
+    Args:
+        path: Ruta del JSON; por defecto ``CHAIN_STATE_FILE``. Los errores de
+            escritura solo generan un warning.
+    """
     path = path or CHAIN_STATE_FILE
     tmp = path + ".tmp"
     try:
@@ -134,7 +176,11 @@ def save_chain_state(path: str | None = None) -> None:
 
 
 def reset_chain_state(path: str | None = None) -> None:
-    """Borra el fichero de estado (usar tras purgar topics / reiniciar Flink)."""
+    """Borra el fichero de estado (usar tras purgar topics / reiniciar Flink).
+
+    Args:
+        path: Ruta del JSON; por defecto ``CHAIN_STATE_FILE``. Si no existe, no hace nada.
+    """
     try:
         os.remove(path or CHAIN_STATE_FILE)
     except FileNotFoundError:
@@ -144,6 +190,15 @@ def reset_chain_state(path: str | None = None) -> None:
 # ── Generación de lecturas ────────────────────────────────────
 
 def celsius_to_unit(temp_c: float, unit: str) -> float:
+    """Convierte una temperatura en °C a la unidad indicada.
+
+    Args:
+        temp_c: Temperatura en Celsius.
+        unit: "F", "K" o cualquier otro valor (se devuelve en Celsius).
+
+    Returns:
+        Temperatura expresada en ``unit``.
+    """
     if unit == "F":
         return temp_c * 9 / 5 + 32
     if unit == "K":
@@ -152,6 +207,19 @@ def celsius_to_unit(temp_c: float, unit: str) -> float:
 
 
 def generate_reading(machine_id: str, t: float) -> dict:
+    """Genera una lectura válida y firmada (avanza la cadena de hashes).
+
+    La temperatura sigue ``base_c + amplitude·sin(2πt/120) + ruido gaussiano(σ=1.5)``
+    y se expresa en una unidad aleatoria de ``UNITS``.
+
+    Args:
+        machine_id: Clave de ``MACHINE_PROFILES`` (p. ej. "machine-001").
+        t: Segundos transcurridos desde el inicio de la simulación.
+
+    Returns:
+        Mensaje con ``device_id``, ``temperature``, ``unit``, ``ts``,
+        ``prev_hash`` y ``hash``.
+    """
     profile = MACHINE_PROFILES[machine_id]
     temp_c = (
         profile["base_c"]
@@ -169,7 +237,17 @@ def generate_reading(machine_id: str, t: float) -> dict:
 
 
 def generate_fault(machine_id: str) -> str:
-    """Genera un mensaje defectuoso. Puede incluir rotura de cadena."""
+    """Genera un mensaje defectuoso. Puede incluir rotura de cadena.
+
+    Tipos (al azar): ``bad_json``, ``missing_field``, ``extreme_temp``,
+    ``bad_unit`` y ``broken_chain``.
+
+    Args:
+        machine_id: Dispositivo que "emite" el fallo.
+
+    Returns:
+        El mensaje ya serializado como texto (JSON, o JSON inválido en ``bad_json``).
+    """
     fault_type = random.choice([
         "bad_json", "missing_field", "extreme_temp", "bad_unit", "broken_chain"
     ])
@@ -209,6 +287,7 @@ def generate_fault(machine_id: str) -> str:
 # ── MQTT callbacks ────────────────────────────────────────────
 
 def on_connect(client, userdata, flags, reason_code, properties=None):
+    """Callback MQTT de conexión: registra si la conexión fue correcta (``reason_code == 0``)."""
     if reason_code == 0:
         log.info("Conectado a MQTT %s:%s | topic=%s", MQTT_HOST, MQTT_PORT, MQTT_TOPIC)
     else:
@@ -216,6 +295,17 @@ def on_connect(client, userdata, flags, reason_code, properties=None):
 
 
 def run(machines: list[str], interval: float, fault_rate: float, once: bool):
+    """Bucle principal: publica una lectura (o fallo) por máquina y ronda en MQTT.
+
+    Restaura el estado de la cadena desde disco, publica con QoS 1 en
+    ``MQTT_TOPIC`` y guarda el estado tras cada mensaje.
+
+    Args:
+        machines: IDs de dispositivo a simular.
+        interval: Segundos de espera entre rondas.
+        fault_rate: Probabilidad (0.0-1.0) de que un mensaje sea un fallo simulado.
+        once: Si es True, hace una sola ronda y termina.
+    """
     client = mqtt.Client(
         mqtt.CallbackAPIVersion.VERSION2,
         client_id="ilerna-sensor-simulator",

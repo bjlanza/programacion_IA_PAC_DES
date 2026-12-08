@@ -1,0 +1,132 @@
+site_name: ILERNA Smart-Industry — Documentación
+site_description: Documentación del pipeline IoT/Big Data del PAC DES (Ilerna)
+# URLs dependientes del repositorio: las rellena el workflow (o el alias `docs` en el
+# Codespace) a partir del repositorio donde se ejecuta. Así el mismo código sirve para
+# el repo personal, el de empresa y cualquier fork, sin URLs fijas.
+site_url: !ENV [SITE_URL, "http://localhost:8001/"]
+repo_url: !ENV [REPO_URL, null]
+repo_name: !ENV [REPO_NAME, "Repositorio"]
+# Botón "editar": solo cuando se conoce el repositorio (vacío = sin botón)
+edit_uri: !ENV [EDIT_URI, ""]
+copyright: iLERNA
+docs_dir: docs
+site_dir: site
+use_directory_urls: true
+
+# Solo se publica docs/ + páginas generadas. Nada interno (agentes, conversaciones, mejoras).
+exclude_docs: |
+  overrides/
+  *mejoras*
+  *agent*
+  *conversacion*
+
+theme:
+  name: material
+  language: es
+  custom_dir: docs/overrides
+  logo: assets/ilerna_logo.svg
+  favicon: assets/favicon-32x32.png
+  font:
+    text: Montserrat
+    code: Roboto Mono
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      toggle:
+        icon: material/weather-night
+        name: Cambiar a modo oscuro
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      toggle:
+        icon: material/weather-sunny
+        name: Cambiar a modo claro
+  features:
+    - navigation.tabs
+    - navigation.sections
+    - navigation.top
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+    - toc.follow
+
+extra_css:
+  - assets/stylesheets/ilerna.css
+
+markdown_extensions:
+  - admonition
+  - pymdownx.details
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - pymdownx.inlinehilite
+  - pymdownx.tabbed:
+      alternate_style: true
+  - tables
+  - toc:
+      permalink: true
+  - attr_list
+  - md_in_html
+  - pymdownx.emoji:
+      emoji_index: !!python/name:material.extensions.emoji.twemoji
+      emoji_generator: !!python/name:material.extensions.emoji.to_svg
+
+plugins:
+  - search:
+      lang: es
+  - gen-files:
+      scripts:
+        - mkdocs_hooks/gen_pages.py
+  - mkdocstrings:
+      handlers:
+        python:
+          # Las carpetas src/01_ingestion... empiezan por dígito: no son paquetes importables.
+          # Se listan como rutas de búsqueda y los módulos se citan por nombre de fichero.
+          paths:
+            - src/01_ingestion
+            - src/03_storage
+            - src/05_ui
+            - src/processing
+            - src/api
+            - jobs
+          options:
+            docstring_style: google
+            docstring_options:
+              returns_named_value: false
+              warn_missing_types: false
+            show_source: true
+            show_root_heading: true
+            members_order: source
+            heading_level: 2
+            show_if_no_docstring: false
+  - mkdocs-jupyter:
+      execute: false
+      include_source: true
+      ignore_h1_titles: true
+
+nav:
+  - Inicio: index.md
+  - Documentación:
+      - Práctica: 01_practica.md
+      - Ficha técnica: 02_ficha_tecnica.md
+      - Guía de depuración: 03_debug_guide.md
+      - Teoría: 04_preguntas_teoria.md
+      - Ejercicios prácticos: 05_ejercicios_practicos.md
+      - Grafana endpoints: 05_grafana_endpoints.md
+      - Smoke test: 00_smoke_test_checklist.md
+      - Cómo se publica esta documentación: publicacion.md
+  - Notebooks:
+      - Exploración de datos: notebooks/01_exploracion_datos.ipynb
+      - Análisis de calidad: notebooks/02_analisis_calidad.ipynb
+      - Bases de datos y cálculos: notebooks/03_bases_datos_calculos.ipynb
+  - Referencia del código:
+      - referencia/index.md
+      - Ingesta: referencia/ingesta.md
+      - Procesamiento (Flink): referencia/procesamiento.md
+      - Almacenamiento: referencia/almacenamiento.md
+      - API: referencia/api.md
+      - Web Streamlit: referencia/web.md
+      - Scripts: referencia/scripts.md

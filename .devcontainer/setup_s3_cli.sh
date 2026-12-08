@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
+# ─────────────────────────────────────────────
 # setup_s3_cli.sh — Instala y configura el AWS CLI v2 para usar RustFS desde la terminal.
 #
+# Qué hace:
 # - Instala el binario oficial en ~/.local (sin sudo y SIN tocar los paquetes Python del
 #   proyecto: no se usa `pip install awscli`, que fija versiones de otras dependencias).
 # - Crea el perfil "rustfs" (endpoint http://rustfs:9000, rutas path-style) sin sobrescribir
@@ -8,7 +10,11 @@
 # - Añade la función de shell `s3` a ~/.bashrc:  s3 ls s3://datalake/ --recursive
 #
 # Idempotente y nunca falla (exit 0): si algo no se puede hacer, solo avisa.
-# Variable de prueba: S3CLI_SKIP_INSTALL=1 omite la descarga del binario.
+#
+# Uso:      bash .devcontainer/setup_s3_cli.sh   (lo invoca init_pipeline.sh)
+# Variables: S3_ACCESS_KEY (admin) y S3_SECRET_KEY para el perfil "rustfs";
+#           S3CLI_SKIP_INSTALL=1 omite la descarga del binario (para pruebas).
+# ─────────────────────────────────────────────
 
 GREEN="\033[0;32m"; YELLOW="\033[1;33m"; NC="\033[0m"
 ok()   { echo -e "    ${GREEN}✅ $*${NC}"; }

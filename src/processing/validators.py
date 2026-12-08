@@ -5,6 +5,14 @@ El bridge MQTT→Redpanda (mqtt_to_redpanda_bridge.py) valida los mensajes
 antes de publicarlos en sensors_raw. Este módulo expone esas mismas
 validaciones como funciones reutilizables.
 
+Posición en el pipeline:
+  Librería offline (no se ejecuta como servicio). Valida mensajes de
+  'sensors_raw' (esquema + rango físico por unidad) y de 'sensors_clean'
+  (post-normalización). Nota: el bridge solo aplica una validación mínima
+  (sin hash ni rango); este módulo es más estricto.
+
+Variables de entorno: ninguna. Entradas/salidas: solo dicts Python en memoria.
+
 Uso:
     from src.processing.validators import validate_raw_message, ValidationError
 
@@ -19,9 +27,11 @@ from typing import Any
 
 # Campos obligatorios en un mensaje de sensors_raw
 REQUIRED_FIELDS_RAW = {"device_id", "temperature", "unit", "ts", "hash", "prev_hash"}
+"""Campos obligatorios de un mensaje de ``sensors_raw``."""
 
 # Unidades de temperatura aceptadas
 VALID_UNITS = {"C", "F", "K"}
+"""Unidades de temperatura aceptadas."""
 
 # Límites físicos de temperatura (en la unidad original) para detección de datos corruptos
 TEMP_LIMITS: dict[str, tuple[float, float]] = {
@@ -29,10 +39,15 @@ TEMP_LIMITS: dict[str, tuple[float, float]] = {
     "F": (-58.0,  392.0),
     "K": (223.15, 473.15),
 }
+"""Rango físico válido ``(mínimo, máximo)`` por unidad (equivale a -50…200 °C)."""
 
 
 class ValidationError(Exception):
-    """Excepción para mensajes que no superan la validación de esquema."""
+    """Excepción para mensajes que no superan la validación de esquema.
+
+    Se expone para quien quiera lanzarla a partir del resultado de las
+    funciones ``validate_*`` (estas devuelven ``(ok, motivo)`` y no la lanzan).
+    """
 
 
 def validate_raw_message(msg: dict[str, Any]) -> tuple[bool, str]:
@@ -84,6 +99,12 @@ def validate_clean_message(msg: dict[str, Any]) -> tuple[bool, str]:
     """Valida un mensaje de sensors_clean (post-normalización).
 
     Comprueba que tiene device_id, temperature_c (float, -50…200) y ts.
+
+    Args:
+        msg: Diccionario Python representando el mensaje de sensors_clean.
+
+    Returns:
+        (True, "") si es válido; (False, reason) en caso contrario.
     """
     required = {"device_id", "temperature_c", "ts"}
     missing = required - set(msg.keys())

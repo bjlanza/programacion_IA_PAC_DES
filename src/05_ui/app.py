@@ -22,7 +22,18 @@ Arquitectura Lambda:
   Query layer → DuckDB UNION ALL                  (visión unificada en tiempo real)
 
 Uso:
+  alias ``ui`` (devcontainer) o
   streamlit run src/05_ui/app.py --server.port 8501
+  Puerto 8501. Los imports (settings, datasources, style, views) son relativos
+  a este directorio, por lo que debe ejecutarse con ``streamlit run``.
+
+Variables de entorno (ver settings.py):
+  INFLUX_URL, INFLUX_TOKEN, INFLUX_ORG, INFLUX_BUCKET, S3_ENDPOINT, S3_ACCESS_KEY,
+  S3_SECRET_KEY, S3_BUCKET, ALERT_THRESHOLD, REFRESH_SECONDS, FASTAPI_URL,
+  FLINK_URL, KAFKA_BROKER.
+
+Entradas: InfluxDB (hot), RustFS por DuckDB (cold), API FastAPI :8000, API REST
+de Flink :8081 y topics Kafka 'sensors_verified' / 'sensors_invalid'.
 
 Auto-refresco: solo las pestañas en vivo (Tiempo Real, Historial, Alertas,
 Pipeline Health, Hash Chain) y el estado de servicios se refrescan; Lambda,
@@ -63,11 +74,20 @@ auto_refresh = st.session_state.get("auto_refresh", True)
 
 
 def live(fn):
-    """Envuelve fn en un fragmento que se refresca solo si el auto-refresco está activo."""
+    """Envuelve fn en un fragmento que se refresca solo si el auto-refresco está activo.
+
+    Args:
+        fn: Función de Streamlit (p. ej. el ``render`` de una vista).
+
+    Returns:
+        Fragmento de Streamlit (``st.fragment``) con ``run_every=REFRESH_SEC``
+        si el auto-refresco está activo, o sin refresco periódico en caso contrario.
+    """
     return st.fragment(run_every=REFRESH_SEC if auto_refresh else None)(fn)
 
 
 def _service_status() -> None:
+    """Pinta en la barra lateral un indicador verde/rojo por servicio (FastAPI, Flink, Kafka, InfluxDB)."""
     for name, ok in check_services().items():
         st.caption(("🟢" if ok else "🔴") + f" {name}")
 

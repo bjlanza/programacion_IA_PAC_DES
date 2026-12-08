@@ -1,4 +1,18 @@
-"""Acceso a datos del dashboard: InfluxDB (hot), RustFS/DuckDB (cold NDJSON), Flink y Kafka."""
+"""Acceso a datos del dashboard: InfluxDB (hot), RustFS/DuckDB (cold NDJSON/Parquet), Flink y Kafka.
+
+Capa de acceso a datos de Streamlit; las vistas (views/) no consultan servicios
+directamente sino a través de estas funciones. Muchas están cacheadas con
+``st.cache_data`` (TTL = ``REFRESH_SEC`` en consultas de InfluxDB, 120 s en las
+lecturas del data lake, 10 s en ``check_services``).
+
+Fuentes:
+  · InfluxDB (``machine_stats``, escrita por flink_analytics_job.py) → Flux.
+  · RustFS (S3): ``clean/`` NDJSON y ``parquet/`` vía DuckDB + httpfs.
+  · API REST de Flink (:8081) → jobs.
+  · Kafka (Admin/Consumer) → offsets y mensajes de 'sensors_invalid' / 'sensors_verified'.
+
+Variables de entorno: ver settings.py. No se ejecuta directamente; lo importa app.py.
+"""
 
 import warnings
 import json
@@ -31,17 +45,31 @@ warnings.simplefilter("ignore", MissingPivotFunction)
 
 # Máximo de filas que devuelve cada fuente (hot / cold) en la query Lambda.
 LAMBDA_ROW_LIMIT = 5000
+"""Máximo de filas que se leen de cada fuente (hot y cold) en la query Lambda."""
 
 # ── Helpers InfluxDB ──────────────────────────────────────────
 
 @st.cache_resource
 def get_influx():
+    """Cliente InfluxDB compartido (``st.cache_resource``: una sola instancia por proceso).
+
+    Returns:
+        ``InfluxDBClient`` configurado con ``INFLUX_URL``/``INFLUX_TOKEN``/``INFLUX_ORG``.
+    """
     return InfluxDBClient(url=INFLUX_URL, token=INFLUX_TOKEN, org=INFLUX_ORG)
 
 
 @st.cache_data(ttl=REFRESH_SEC, show_spinner=False)
 def query_machine_status(range_min: int) -> pd.DataFrame:
-    """Última lectura por máquina desde machine_stats (escritas por Flink)."""
+    """Última lectura por máquina desde machine_stats (escritas por Flink).
+
+    Args:
+        range_min: Ventana hacia atrás, en minutos, donde buscar la última lectura.
+
+    Returns:
+        DataFrame con ``_time``, ``device_id``, ``avg_temp_c`` y ``alert``; vacío
+        si no hay datos o falla InfluxDB (en ese caso muestra un ``st.warning``).
+    """
     api = get_influx().query_api()
     query = f"""
     from(bucket: "{INFLUX_BUCKET}")
@@ -66,7 +94,15 @@ def query_machine_status(range_min: int) -> pd.DataFrame:
 
 @st.cache_data(ttl=REFRESH_SEC, show_spinner=False)
 def query_history(range_minutes: int) -> pd.DataFrame:
-    """Serie temporal de temperatura por máquina."""
+    """Serie temporal de temperatura por máquina.
+
+    Args:
+        range_minutes: Ventana hacia atrás, en minutos.
+
+    Returns:
+        DataFrame ordenado por ``ts`` con ``ts``, ``device_id`` y ``avg_temp_c``;
+        vacío si no hay datos o falla InfluxDB.
+    """
     api = get_influx().query_api()
     query = f"""
     from(bucket: "{INFLUX_BUCKET}")
@@ -97,6 +133,16 @@ def query_alerts(range_minutes: int) -> pd.DataFrame:
 
     Si InfluxDB falla se lanza la excepción (st.cache_data no cachea errores)
     para que la vista distinga "sin alertas" de "consulta fallida".
+
+    Args:
+        range_minutes: Ventana hacia atrás, en minutos.
+
+    Returns:
+        DataFrame con ``ts``, ``device_id`` y ``avg_temp_c`` (> ``ALERT_THRESHOLD``),
+        de más reciente a más antiguo; vacío si no hay alertas.
+
+    Raises:
+        Exception: Cualquier error de la consulta a InfluxDB se propaga.
     """
     api = get_influx().query_api()
     query = f"""
@@ -124,7 +170,11 @@ def query_alerts(range_minutes: int) -> pd.DataFrame:
 # ── DuckDB helpers ────────────────────────────────────────────
 
 def _init_duckdb_s3(conn: duckdb.DuckDBPyConnection):
-    """Configura DuckDB con credenciales RustFS (S3-compatible)."""
+    """Configura DuckDB con credenciales RustFS (S3-compatible).
+
+    Args:
+        conn: Conexión DuckDB sobre la que se carga ``httpfs`` y se fijan los ajustes S3.
+    """
     conn.execute("INSTALL httpfs; LOAD httpfs;")
     conn.execute(f"""
         SET s3_endpoint          = '{S3_ENDPOINT}';
@@ -142,6 +192,11 @@ def query_cold_path() -> pd.DataFrame:
     Los ficheros están en: datalake/clean/year=YYYY/month=MM/day=DD/hour=HH/*.json
     Escritos por kafka_to_rustfs.py con schema de sensors_clean:
       device_id, temperature_c, unit_original, ts, ...
+
+    Returns:
+        DataFrame con ``device_id``, ``value`` (°C), ``ts``, ``year``/``month``/
+        ``day``/``hour`` y ``source="rustfs-json"`` (máx. ``LAMBDA_ROW_LIMIT``
+        filas, más recientes primero). Vacío si no hay datos o falla la lectura.
     """
     conn = duckdb.connect()
     try:
@@ -185,6 +240,10 @@ def query_cold_parquet() -> pd.DataFrame:
     Ficheros en: datalake/parquet/year=YYYY/month=MM/day=DD/data_N.parquet
     Mismas columnas de salida que query_cold_path(); vacío si aún no se ha
     ejecutado `compact`.
+
+    Returns:
+        DataFrame con las mismas columnas que :func:`query_cold_path` pero con
+        ``source="rustfs-parquet"``. Vacío si no hay datos o falla la lectura.
     """
     conn = duckdb.connect()
     try:
@@ -218,15 +277,21 @@ def query_cold_parquet() -> pd.DataFrame:
 
 
 def _normalizar_ts(df: pd.DataFrame) -> pd.DataFrame:
-    """Copia del DataFrame con `ts` como datetime UTC real (no texto)."""
+    """Copia del DataFrame con `ts` como datetime UTC real (no texto).
+
+    Args:
+        df: DataFrame con una columna ``ts``.
+
+    Returns:
+        Copia con ``ts`` convertido (los valores no interpretables pasan a ``NaT``).
+    """
     df = df.copy()
     df["ts"] = pd.to_datetime(df["ts"], utc=True, errors="coerce")
     return df
 
 
 def query_lambda_federated(hot_df: pd.DataFrame, cold_df: pd.DataFrame) -> pd.DataFrame:
-    """
-    Query federada Lambda Architecture con DuckDB en memoria.
+    """Query federada Lambda Architecture con DuckDB en memoria.
 
     Combina:
       · hot_df  → medias de 1 min recientes de InfluxDB (hot path, baja latencia)
@@ -236,6 +301,15 @@ def query_lambda_federated(hot_df: pd.DataFrame, cold_df: pd.DataFrame) -> pd.Da
     Ambos `ts` se normalizan a TIMESTAMPTZ (UTC) antes del UNION ALL, de modo que
     el orden es cronológico real y no alfabético. El límite se aplica a cada
     fuente por separado (LAMBDA_ROW_LIMIT) para que ninguna deje a la otra sin filas.
+
+    Args:
+        hot_df: DataFrame del hot path con columnas ``device_id``, ``value``, ``ts``.
+        cold_df: DataFrame del cold path con las mismas columnas.
+
+    Returns:
+        DataFrame unificado con ``device_id``, ``value``, ``ts`` y ``source``
+        ("InfluxDB (hot)" o "RustFS (cold)"), ordenado por ``ts`` descendente.
+        Vacío si ambas entradas están vacías.
     """
     if hot_df.empty and cold_df.empty:
         return pd.DataFrame()
@@ -262,7 +336,12 @@ def query_lambda_federated(hot_df: pd.DataFrame, cold_df: pd.DataFrame) -> pd.Da
 # ── Helpers Pipeline Health ───────────────────────────────────
 
 def get_flink_jobs() -> list:
-    """Consulta la API REST de Flink y devuelve lista de jobs con estado."""
+    """Consulta la API REST de Flink y devuelve lista de jobs con estado.
+
+    Returns:
+        Lista de dicts con ``id`` (abreviado), ``nombre``, ``estado``, ``inicio``
+        (hora UTC) y ``duracion``. Lista vacía si Flink no responde.
+    """
     try:
         jobs_resp = requests.get(f"{FLINK_URL}/jobs", timeout=3).json().get("jobs", [])
         result = []
@@ -284,7 +363,14 @@ def get_flink_jobs() -> list:
 
 
 def get_kafka_offsets(topics: list) -> dict:
-    """Obtiene el offset máximo (número de mensajes) de cada topic via Kafka Admin."""
+    """Consulta con Kafka Admin si cada topic existe y cuántas particiones tiene.
+
+    Args:
+        topics: Nombres de topics a comprobar.
+
+    Returns:
+        ``{topic: {"particiones": int | "?", "estado": "OK" | "no existe" | "sin conexión"}}``.
+    """
     result = {}
     try:
         from confluent_kafka.admin import AdminClient
@@ -303,7 +389,15 @@ def get_kafka_offsets(topics: list) -> dict:
 
 
 def _topic_watermarks(topic: str, group_id: str) -> dict:
-    """{partición: (low, high)} de un topic. Lanza excepción si Kafka falla."""
+    """{partición: (low, high)} de un topic. Lanza excepción si Kafka falla.
+
+    Args:
+        topic: Nombre del topic.
+        group_id: ``group.id`` del consumidor auxiliar (no hace commit).
+
+    Returns:
+        Diccionario partición → (offset mínimo, offset máximo); ``{}`` si el topic no existe.
+    """
     from confluent_kafka.admin import AdminClient
     admin = AdminClient({"bootstrap.servers": KAFKA_BROKER, "socket.timeout.ms": 3000})
     meta = admin.list_topics(timeout=3)
@@ -326,7 +420,12 @@ def _topic_watermarks(topic: str, group_id: str) -> dict:
 
 
 def _topic_total(topic: str, group_id: str) -> int:
-    """Total de mensajes del topic sumando todas las particiones (-1 si falla)."""
+    """Total de mensajes del topic sumando todas las particiones (-1 si falla).
+
+    Args:
+        topic: Nombre del topic.
+        group_id: ``group.id`` del consumidor auxiliar.
+    """
     try:
         return sum(high - low for low, high in _topic_watermarks(topic, group_id).values())
     except Exception:
@@ -339,7 +438,17 @@ def get_dlq_total() -> int:
 
 
 def get_dlq_messages(max_msgs: int = 20) -> list:
-    """Lee los ÚLTIMOS N mensajes del topic sensors_invalid (DLQ)."""
+    """Lee los ÚLTIMOS N mensajes del topic sensors_invalid (DLQ).
+
+    Lee como máximo ``max_msgs`` por partición durante un máximo de 3 s y
+    descarta los mensajes que no sean JSON.
+
+    Args:
+        max_msgs: Número máximo de mensajes a devolver.
+
+    Returns:
+        Lista de dicts (JSON decodificado), vacía si el topic no existe o Kafka falla.
+    """
     msgs = []
     try:
         marcas = _topic_watermarks("sensors_invalid", "streamlit-dlq-offset-checker")
@@ -387,7 +496,11 @@ def get_verified_count() -> int:
 
 @st.cache_data(ttl=10, show_spinner=False)
 def check_services() -> dict:
-    """Estado (True/False) de FastAPI, Flink, Kafka e InfluxDB. Cacheado 10 s."""
+    """Estado (True/False) de FastAPI, Flink, Kafka e InfluxDB. Cacheado 10 s.
+
+    Returns:
+        ``{"FastAPI": bool, "Flink": bool, "Kafka": bool, "InfluxDB": bool}``.
+    """
     status = {}
     for name, url in {
         "FastAPI":  FASTAPI_URL + "/health",

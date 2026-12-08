@@ -2,6 +2,11 @@
 style.py - Identidad visual de ilerna.es para el dashboard Streamlit.
 
 Colores: azul #49B9CE, morado #8A7AAF, texto #333333. Fuente Montserrat.
+
+Módulo de estilo del dashboard (src/05_ui/app.py): CSS de marca inyectado con
+``st.markdown``, logo SVG y pie de página. Lee los recursos de ``assets/``
+(favicon y logo). No usa variables de entorno ni servicios externos (solo la
+fuente Montserrat desde Google Fonts en el navegador).
 """
 
 from pathlib import Path
@@ -9,11 +14,16 @@ from pathlib import Path
 import streamlit as st
 
 ASSETS = Path(__file__).parent / "assets"
+"""Directorio con los recursos gráficos (``src/05_ui/assets``)."""
 FAVICON = ASSETS / "favicon-32x32.png"
+"""Icono de la pestaña del navegador."""
 LOGO_PATH = ASSETS / "ilerna_logo.svg"
+"""Logo iLERNA en SVG."""
 
 AZUL = "#49B9CE"
+"""Color corporativo azul (usable en gráficos Plotly)."""
 MORADO = "#8A7AAF"
+"""Color corporativo morado."""
 
 _CSS = """
 <style>
@@ -100,7 +110,15 @@ div[data-testid="stForm"] {
 
 
 def logo_svg(dark: bool = False) -> str:
-    """SVG del logo iLERNA; con dark=True las letras pasan a blanco."""
+    """SVG del logo iLERNA; con dark=True las letras pasan a blanco.
+
+    Args:
+        dark: Si es True, sustituye el color de las letras (#010202) por blanco
+            para usarlo sobre fondos oscuros.
+
+    Returns:
+        Contenido del SVG como texto.
+    """
     svg = LOGO_PATH.read_text(encoding="utf-8")
     return svg.replace("#010202", "#FFFFFF") if dark else svg
 
@@ -112,7 +130,12 @@ def aplicar_estilo() -> None:
 
 
 def cabecera(titulo: str, subtitulo: str = "") -> None:
-    """Cabecera con degradado de marca."""
+    """Cabecera con degradado de marca.
+
+    Args:
+        titulo: Texto del título (admite HTML; se inserta sin escapar).
+        subtitulo: Texto opcional bajo el título.
+    """
     sub = f"<p>{subtitulo}</p>" if subtitulo else ""
     st.markdown(f'<div class="il-cabecera"><h1>{titulo}</h1>{sub}</div>', unsafe_allow_html=True)
 

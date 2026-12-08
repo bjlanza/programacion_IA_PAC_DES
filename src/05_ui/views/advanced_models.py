@@ -1,4 +1,13 @@
-"""Pestaña 🔬 Modelos Avanzados: Prophet, RandomForest, CUSUM, K-Means."""
+"""Pestaña 🔬 Modelos Avanzados: Prophet, RandomForest, CUSUM, K-Means.
+
+Vista del dashboard Streamlit (src/05_ui/app.py), bajo demanda. Complementa el
+IsolationForest de la API con cuatro modelos entrenados localmente sobre la
+serie ``avg_temp_c`` de InfluxDB: Prophet (previsión), RandomForest (clasificador
+de alertas), CUSUM con ``ruptures`` (cambio de régimen) y K-Means (agrupación de
+máquinas). Las librerías de cada modelo se importan al usarlo.
+
+Datos: ``datasources.query_history``. Variables de entorno: ``ALERT_THRESHOLD``.
+"""
 
 import pandas as pd
 import plotly.express as px
@@ -14,6 +23,7 @@ from datasources import (
 
 
 def render() -> None:
+    """Dibuja la pestaña con las cuatro secciones de modelos sobre el histórico seleccionado."""
     st.subheader("🔬 Modelos Avanzados de Machine Learning")
     st.markdown("""
     Modelos complementarios al IsolationForest para análisis más profundo:

@@ -1,4 +1,13 @@
-"""Pestaña 🤖 IA Anomalías: IsolationForest vía FastAPI."""
+"""Pestaña 🤖 IA Anomalías: IsolationForest vía FastAPI.
+
+Vista del dashboard Streamlit (src/05_ui/app.py), bajo demanda. Es cliente de la
+API (src/api/main.py, ``FASTAPI_URL``): consulta ``GET /model/status``, entrena con
+``POST /model/train``, predice una temperatura con
+``GET /machines/{device_id}/predict`` y analiza en lote el histórico reciente.
+
+Datos: ``datasources.query_history`` (InfluxDB) para el análisis en lote.
+Variables de entorno (vía settings.py): FASTAPI_URL, ALERT_THRESHOLD.
+"""
 
 import pandas as pd
 import plotly.express as px
@@ -17,9 +26,11 @@ from datasources import (
 
 # Máximo de lecturas enviadas a FastAPI en "Analizar todas" (1 llamada HTTP por lectura)
 MAX_FILAS_ANALISIS = 300
+"""Máximo de lecturas enviadas a FastAPI en "Analizar todas" (una llamada HTTP por lectura)."""
 
 
 def render() -> None:
+    """Dibuja la pestaña: estado/entrenamiento del modelo, predicción manual y análisis en lote."""
     st.subheader("🤖 IA Cloud — Detección de Anomalías con IsolationForest")
     st.markdown("""
     **Edge vs Cloud Intelligence:**

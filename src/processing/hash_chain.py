@@ -8,6 +8,13 @@ sin romper la cadena.
 Este módulo replica la lógica del job Flink (flink_hash_verifier_job.py) como
 funciones Python puras para uso en notebooks, tests y auditorías offline.
 
+Posición en el pipeline:
+  Librería offline (no se ejecuta como servicio). Replica la verificación de
+  Flink sobre 'sensors_raw' → 'sensors_verified' / 'sensors_invalid' y usa el
+  mismo algoritmo con el que firma sensor_simulator.py.
+
+Variables de entorno: ninguna. Entradas/salidas: solo dicts Python en memoria.
+
 Uso:
     from src.processing.hash_chain import compute_hash, verify_chain, verify_message
 
@@ -27,11 +34,14 @@ from typing import Any
 
 # Hash inicial para el primer mensaje de cada device (sin predecesor)
 GENESIS_HASH = "0" * 64
+"""``prev_hash`` del primer mensaje de cada dispositivo (64 ceros)."""
 
 # Campos que el bridge añade DESPUÉS de que el simulador firmó.
 # Se excluyen del hash para que la verificación coincida con la firma original.
 BRIDGE_ADDED_FIELDS = {"_ingested_at", "_mqtt_topic", "_mqtt_qos"}
+"""Metadatos de trazabilidad que añade el bridge MQTT→Redpanda tras la firma."""
 EXCLUDE_FROM_HASH   = {"hash", "prev_hash"} | BRIDGE_ADDED_FIELDS
+"""Campos que NO participan en el cálculo del hash (``hash``, ``prev_hash`` y los del bridge)."""
 
 
 def _content_for_hash(msg: dict[str, Any]) -> dict[str, Any]:
@@ -108,12 +118,9 @@ def verify_chain(
         initial_prev_hash: Hash previo inicial (por defecto GENESIS_HASH).
 
     Returns:
-        Lista de dicts con:
-          - idx:       índice en la lista de entrada
-          - device_id: ID del dispositivo
-          - ts:        timestamp del mensaje
-          - ok:        True si la integridad es correcta
-          - reason:    motivo del fallo (vacío si ok=True)
+        Lista de dicts con ``idx`` (índice en la lista de entrada),
+        ``device_id``, ``ts``, ``ok`` (True si la integridad es correcta) y
+        ``reason`` (motivo del fallo; vacío si ``ok`` es True).
     """
     results = []
     current_prev = initial_prev_hash
@@ -139,6 +146,9 @@ def verify_chain(
 
 def chain_integrity_report(results: list[dict[str, Any]]) -> dict[str, Any]:
     """Genera un resumen de integridad a partir de verify_chain().
+
+    Args:
+        results: Lista devuelta por :func:`verify_chain`.
 
     Returns:
         Dict con: total, valid, invalid, integrity_pct, broken_at (lista de idx)

@@ -1,4 +1,9 @@
-"""Pestaña ❓ Ayuda: arquitectura, endpoints y comandos."""
+"""Pestaña ❓ Ayuda: arquitectura, endpoints y comandos.
+
+Vista del dashboard Streamlit (src/05_ui/app.py). Contenido en su mayoría
+estático: descripción de las pestañas, diagrama de arquitectura, endpoints de la
+API, comandos de arranque y la configuración activa (valores de settings.py).
+"""
 
 import pandas as pd
 import requests
@@ -19,6 +24,7 @@ from settings import (
 
 
 def render() -> None:
+    """Dibuja la guía de ayuda del dashboard."""
     st.subheader("❓ Guía rápida del dashboard")
 
     st.markdown("""
