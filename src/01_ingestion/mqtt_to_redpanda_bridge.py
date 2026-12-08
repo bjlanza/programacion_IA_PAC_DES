@@ -31,11 +31,14 @@ Cómo ejecutarlo:
 Variables de entorno:
   MQTT_HOST (mosquitto), MQTT_PORT (1883), MQTT_TOPIC (sensors/telemetry),
   MQTT_QOS (1), KAFKA_BOOTSTRAP (redpanda:29092), KAFKA_TOPIC (sensors_raw),
-  KAFKA_ACKS (all), KAFKA_KEY_FIELD (device_id), LOG_LEVEL (INFO).
+  KAFKA_ACKS (all), KAFKA_KEY_FIELD (device_id), LOG_LEVEL (INFO),
+  METRICS_PORT (9101; métricas Prometheus en /metrics, 0 = desactivadas),
+  PRODUCE_RETRIES (5; reintentos si el buffer del productor está lleno).
 """
 
 import json
 import logging
+import math
 import os
 import signal
 import time
@@ -43,6 +46,12 @@ from typing import Optional
 
 import paho.mqtt.client as mqtt
 from confluent_kafka import Producer
+
+try:  # prometheus_client es opcional: sin él el puente funciona sin métricas
+    from prometheus_client import Counter, start_http_server
+except ImportError:  # pragma: no cover
+    Counter = None
+    start_http_server = None
 
 logging.basicConfig(
     level=os.getenv("LOG_LEVEL", "INFO"),
@@ -78,8 +87,71 @@ KAFKA_CONF = {
 VALID_UNITS = {"C", "F", "K"}
 """Unidades de temperatura aceptadas por el puente (Celsius, Fahrenheit, Kelvin)."""
 
+METRICS_PORT = int(os.getenv("METRICS_PORT", "9101"))
+PRODUCE_RETRIES = int(os.getenv("PRODUCE_RETRIES", "5"))
+"""Reintentos de ``produce`` cuando el buffer interno del productor está lleno."""
+
 _running = True
 _stats = {"received": 0, "forwarded": 0, "invalid": 0, "errors": 0}
+
+
+# ── Métricas Prometheus ───────────────────────────────────────
+
+class _NoMetric:
+    """Sustituto sin efecto cuando prometheus_client no está disponible."""
+
+    def labels(self, *args, **kwargs):
+        return self
+
+    def inc(self, amount=1):
+        pass
+
+
+def _counter(name: str, doc: str, labels=()):
+    """Crea un Counter de Prometheus, o un sustituto inerte si no hay librería."""
+    if Counter is None:
+        return _NoMetric()
+    return Counter(name, doc, labels)
+
+
+M_RECEIVED  = _counter("iot_bridge_messages_received_total", "Mensajes MQTT recibidos")
+M_FORWARDED = _counter("iot_bridge_messages_forwarded_total", "Mensajes producidos a Kafka")
+M_INVALID   = _counter("iot_bridge_messages_invalid_total",
+                       "Mensajes descartados por no cumplir el esquema", ["reason"])
+M_ERRORS    = _counter("iot_bridge_errors_total", "Errores de producción/entrega a Kafka")
+M_RETRIES   = _counter("iot_bridge_produce_retries_total",
+                       "Reintentos de produce por buffer lleno")
+
+
+def _count_invalid(reason: str) -> None:
+    """Suma un mensaje inválido en ``_stats`` y en la métrica (motivo de baja cardinalidad)."""
+    _stats["invalid"] += 1
+    M_INVALID.labels(reason).inc()
+
+
+def start_metrics_server(port: int = METRICS_PORT) -> bool:
+    """Arranca el servidor HTTP de métricas Prometheus (0.0.0.0:port).
+
+    Si no hay ``prometheus_client``, el puerto es 0 o está ocupado, avisa con un
+    warning y el puente continúa sin métricas.
+
+    Args:
+        port: Puerto TCP; 0 desactiva las métricas.
+
+    Returns:
+        True si el servidor quedó escuchando.
+    """
+    if not port or start_http_server is None:
+        log.warning("Métricas Prometheus desactivadas (puerto=%s, librería=%s)",
+                    port, start_http_server is not None)
+        return False
+    try:
+        start_http_server(port, addr="0.0.0.0")
+        log.info("Métricas Prometheus en http://0.0.0.0:%d/metrics", port)
+        return True
+    except OSError as e:
+        log.warning("No se pudo abrir el puerto de métricas %d (%s); sigo sin métricas", port, e)
+        return False
 
 
 # ── Validación de esquema ─────────────────────────────────────
@@ -105,9 +177,11 @@ def validate(payload: dict) -> Optional[str]:
     if temp is None:
         return "campo 'temperature' ausente"
     try:
-        float(temp)
+        value = float(temp)
     except (TypeError, ValueError):
         return f"temperature no es numérico: {temp!r}"
+    if not math.isfinite(value):
+        return f"temperature no es finita (NaN/inf): {temp!r}"
 
     unit = payload.get("unit", "")
     if str(unit).upper() not in VALID_UNITS:
@@ -130,6 +204,7 @@ def delivery_report(err, msg):
     """
     if err is not None:
         _stats["errors"] += 1
+        M_ERRORS.inc()
         log.error("Kafka delivery failed: %s", err)
     else:
         log.debug("Delivered → %s [%d] offset=%d",
@@ -148,6 +223,43 @@ def extract_key(payload: dict) -> Optional[str]:
     if KAFKA_KEY_FIELD and KAFKA_KEY_FIELD in payload:
         return str(payload[KAFKA_KEY_FIELD])
     return None
+
+
+def produce_with_retry(producer, topic, key, value, on_delivery=None,
+                       retries: int = PRODUCE_RETRIES, sleep=time.sleep) -> bool:
+    """Produce a Kafka reintentando si el buffer interno del productor está lleno.
+
+    Perder un mensaje rompe la hash-chain de esa máquina, así que ante
+    ``BufferError`` se cede tiempo al productor (``poll``) y se vuelve a
+    intentar antes de darlo por perdido.
+
+    Args:
+        producer: ``confluent_kafka.Producer`` (o compatible).
+        topic: Topic destino.
+        key: Clave en bytes, o ``None``.
+        value: Valor en bytes.
+        on_delivery: Callback de entrega.
+        retries: Reintentos tras el primer intento.
+        sleep: Función de espera (inyectable en tests).
+
+    Returns:
+        True si el mensaje quedó encolado; False si se agotaron los reintentos.
+    """
+    for attempt in range(retries + 1):
+        try:
+            producer.produce(topic=topic, key=key, value=value, on_delivery=on_delivery)
+            return True
+        except BufferError:
+            if attempt >= retries:
+                break
+            M_RETRIES.inc()
+            log.warning("Buffer Kafka lleno (intento %d/%d), espero y reintento",
+                        attempt + 1, retries + 1)
+            producer.poll(0.5 * (attempt + 1))  # procesa entregas y libera hueco
+            sleep(0.05 * (attempt + 1))
+    log.error("MENSAJE PERDIDO: buffer Kafka lleno tras %d intentos; "
+              "la hash-chain del dispositivo quedará rota (key=%r)", retries + 1, key)
+    return False
 
 
 # ── MQTT callbacks ────────────────────────────────────────────
@@ -185,12 +297,13 @@ def on_message(client, userdata, msg):
     """
     producer: Producer = userdata["producer"]
     _stats["received"] += 1
+    M_RECEIVED.inc()
 
     # 1. Decodificar bytes
     try:
         raw = msg.payload.decode("utf-8", errors="strict")
     except Exception as e:
-        _stats["invalid"] += 1
+        _count_invalid("not_utf8")
         log.warning("Payload no es UTF-8 (descartado): %s", e)
         return
 
@@ -200,14 +313,14 @@ def on_message(client, userdata, msg):
         if not isinstance(payload, dict):
             raise ValueError("El JSON no es un objeto")
     except Exception as e:
-        _stats["invalid"] += 1
+        _count_invalid("bad_json")
         log.warning("JSON inválido (descartado): %s | raw=%r", e, raw[:200])
         return
 
     # 3. Validar esquema de sensor
     error = validate(payload)
     if error:
-        _stats["invalid"] += 1
+        _count_invalid("schema")
         log.warning("Mensaje rechazado — %s | payload=%r", error, payload)
         return
 
@@ -220,23 +333,24 @@ def on_message(client, userdata, msg):
     key   = extract_key(payload)
     value = json.dumps(payload, ensure_ascii=False).encode("utf-8")
 
-    # 5. Producir a Kafka
+    # 5. Producir a Kafka (con reintento si el buffer está lleno)
     try:
-        producer.produce(
-            topic=KAFKA_TOPIC,
-            key=key.encode("utf-8") if key else None,
-            value=value,
-            on_delivery=delivery_report,
+        ok = produce_with_retry(
+            producer, KAFKA_TOPIC,
+            key.encode("utf-8") if key else None, value, delivery_report,
         )
         producer.poll(0)
-        _stats["forwarded"] += 1
-        log.info("↦ %s | %.2f%s → %s",
-                 payload["device_id"], payload["temperature"], payload["unit"], KAFKA_TOPIC)
-    except BufferError:
-        log.warning("Buffer Kafka lleno, forzando flush...")
-        producer.flush(2)
+        if ok:
+            _stats["forwarded"] += 1
+            M_FORWARDED.inc()
+            log.info("↦ %s | %.2f%s → %s",
+                     payload["device_id"], float(payload["temperature"]), payload["unit"], KAFKA_TOPIC)
+        else:
+            _stats["errors"] += 1
+            M_ERRORS.inc()
     except Exception as e:
         _stats["errors"] += 1
+        M_ERRORS.inc()
         log.exception("Error produciendo a Kafka: %s", e)
 
 
@@ -274,6 +388,7 @@ def main():
     log.info("Bridge: MQTT %s:%s (%s) → Kafka %s topic=%s",
              MQTT_HOST, MQTT_PORT, MQTT_TOPIC, KAFKA_BOOTSTRAP, KAFKA_TOPIC)
 
+    start_metrics_server()
     producer = Producer(KAFKA_CONF)
 
     client = mqtt.Client(

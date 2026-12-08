@@ -42,6 +42,17 @@ scrape_configs:
     static_configs:
       - targets: ["workspace:8000"]
 
+  # Puente MQTT -> Redpanda (alias `bridge`, proceso dentro del contenedor workspace).
+  # Estos dos objetivos estarán DOWN mientras el proceso no esté arrancado; es normal.
+  - job_name: bridge
+    static_configs:
+      - targets: ["workspace:9101"]
+
+  # Escritor cold path Kafka -> RustFS (alias `writer`, contenedor workspace). DOWN si no está en marcha.
+  - job_name: writer
+    static_configs:
+      - targets: ["workspace:9102"]
+
   # NO incluidos (ver docs/02_ficha_tecnica.md):
   #  - RustFS 1.0.6: no expone /metrics; exporta métricas por OTLP (necesitaría un colector).
   #  - Mosquitto: sin endpoint Prometheus; sus métricas viven en los topics $SYS/#.

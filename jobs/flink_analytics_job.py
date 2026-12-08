@@ -33,13 +33,13 @@ Variables de entorno:
 
 import logging
 import os
+import time
 import urllib.error
 import urllib.request
 
 from pyflink.datastream import StreamExecutionEnvironment
 from pyflink.datastream.functions import MapFunction
-from pyflink.table import StreamTableEnvironment, DataTypes
-from pyflink.table.udf import udf
+from pyflink.table import StreamTableEnvironment
 
 logging.basicConfig(
     level=os.getenv("LOG_LEVEL", "INFO"),
@@ -89,7 +89,8 @@ class InfluxDBWriter(MapFunction):
     def map(self, value):
         """Escribe una ventana de 1 minuto en InfluxDB (Line Protocol por HTTP).
 
-        Los errores de red o HTTP solo se registran en el log; no detienen el job.
+        Reintenta hasta 3 veces ante errores transitorios; si sigue fallando solo se
+        registra en el log y no se detiene el job.
 
         Args:
             value: Row con ``device_id``, ``window_start``, ``window_end``,
@@ -119,27 +120,42 @@ class InfluxDBWriter(MapFunction):
             f"{ts_seconds}"
         )
 
-        try:
-            req = urllib.request.Request(
-                self._url,
-                data=line.encode("utf-8"),
-                headers={
-                    "Authorization": f"Token {self._token}",
-                    "Content-Type":  "text/plain; charset=utf-8",
-                },
-                method="POST",
-            )
-            with urllib.request.urlopen(req, timeout=5) as resp:
-                if resp.status not in (200, 204):
-                    log.error("InfluxDB HTTP %s para %s", resp.status, device_id)
-                else:
-                    status = "⚠ ALERTA" if alert else "✓"
-                    log.info("%s %s | avg=%.2f°C max=%.2f°C n=%d",
-                             status, device_id, avg_temp, max_temp, count)
-        except urllib.error.HTTPError as e:
-            log.error("InfluxDB error HTTP %s: %s", e.code, e.read().decode()[:200])
-        except Exception as e:
-            log.error("Error escribiendo en InfluxDB: %s", e)
+        req = urllib.request.Request(
+            self._url,
+            data=line.encode("utf-8"),
+            headers={
+                "Authorization": f"Token {self._token}",
+                "Content-Type":  "text/plain; charset=utf-8",
+            },
+            method="POST",
+        )
+
+        # Hasta 3 intentos con espera corta (0,5 s y 1 s) ante fallos transitorios.
+        # Un 4xx (p. ej. 401/422) no se reintenta: repetirlo no lo arreglaría.
+        backoffs = (0.5, 1.0)
+        for attempt in range(1, len(backoffs) + 2):
+            try:
+                with urllib.request.urlopen(req, timeout=5) as resp:
+                    if resp.status in (200, 204):
+                        status = "⚠ ALERTA" if alert else "✓"
+                        log.info("%s %s | avg=%.2f°C max=%.2f°C n=%d",
+                                 status, device_id, avg_temp, max_temp, count)
+                        break
+                    err = f"HTTP {resp.status}"
+            except urllib.error.HTTPError as e:
+                err = f"HTTP {e.code}: {e.read().decode(errors='replace')[:200]}"
+                if 400 <= e.code < 500:
+                    log.error("InfluxDB rechazó la escritura de %s (sin reintento): %s", device_id, err)
+                    break
+            except Exception as e:  # red caída, timeout, etc.
+                err = str(e)
+            if attempt > len(backoffs):
+                log.error("Error escribiendo %s en InfluxDB tras %d intentos: %s",
+                          device_id, attempt, err)
+                break
+            log.warning("InfluxDB intento %d/%d fallido (%s); reintentando en %.1fs",
+                        attempt, len(backoffs) + 1, err, backoffs[attempt - 1])
+            time.sleep(backoffs[attempt - 1])
 
         return value
 

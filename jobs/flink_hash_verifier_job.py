@@ -164,6 +164,27 @@ class HashChainVerifier(KeyedProcessFunction):
         yield "ok", raw_msg
 
 
+def _device_key(msg) -> str:
+    """Extrae el ``device_id`` de un mensaje crudo para usarlo como clave de ``key_by``.
+
+    Nunca lanza: un mensaje que empieza por ``{`` pero no es JSON válido (o cuyo
+    JSON no es un objeto) recibe la clave ``"unknown"`` en lugar de tumbar el job
+    en bucle de reinicios. Así llega al verificador, que lo envía a la DLQ.
+
+    Args:
+        msg: Mensaje de ``sensors_raw`` en texto.
+
+    Returns:
+        El ``device_id`` como string, o ``"unknown"`` si no se puede obtener.
+    """
+    try:
+        if not msg.startswith("{"):
+            return "unknown"
+        return str(json.loads(msg).get("device_id", "unknown"))
+    except (ValueError, TypeError, AttributeError):
+        return "unknown"
+
+
 def main():
     """Construye y lanza el job: KafkaSource ``sensors_raw`` → key_by device_id → verificador → dos KafkaSink."""
     env = StreamExecutionEnvironment.get_execution_environment()
@@ -200,10 +221,7 @@ def main():
 
     # Keyear por device_id para que el estado sea independiente por máquina
     # El campo device_id está dentro del JSON, así que lo extraemos primero
-    keyed = stream.key_by(
-        lambda msg: json.loads(msg).get("device_id", "unknown")
-        if msg.startswith("{") else "unknown"
-    )
+    keyed = stream.key_by(_device_key)
 
     tagged_stream = keyed.process(
         HashChainVerifier(),

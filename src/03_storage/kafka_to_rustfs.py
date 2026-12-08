@@ -29,6 +29,9 @@ Variables de entorno (opcionales):
   S3_BUCKET         (default: datalake)
   S3_PATH           (default: clean)
   WINDOW_SECONDS    (default: 60)
+  WRITER_MAX_BUFFER (default: 50000) máximo de registros en memoria; al alcanzarlo
+                    se pausa el consumo (no se descarta nada) hasta volcar con éxito
+  METRICS_PORT      (default: 9102) métricas Prometheus en /metrics (0 = desactivadas)
 """
 
 import json
@@ -41,6 +44,11 @@ import boto3
 from botocore.config import Config
 from botocore.exceptions import ClientError
 from confluent_kafka import Consumer, KafkaError, KafkaException
+
+try:  # prometheus_client es opcional: sin él el writer funciona sin métricas
+    from prometheus_client import Counter, Gauge, start_http_server
+except ImportError:  # pragma: no cover
+    Counter = Gauge = start_http_server = None
 
 # ── Configuración ──────────────────────────────────────────────
 KAFKA_BROKER = os.getenv("KAFKA_BROKER", "redpanda:29092")
@@ -56,8 +64,87 @@ S3_PATH       = os.getenv("S3_PATH",       "clean")
 WINDOW_SECONDS = int(os.getenv("WINDOW_SECONDS", "60"))
 """Duración (s) de la ventana: cada ventana genera un fichero NDJSON en RustFS."""
 
+WRITER_MAX_BUFFER = int(os.getenv("WRITER_MAX_BUFFER", "50000"))
+"""Máximo de registros acumulados en memoria antes de pausar el consumo."""
+
+METRICS_PORT = int(os.getenv("METRICS_PORT", "9102"))
+
+BACKOFF_BASE_SECONDS = 2.0
+BACKOFF_MAX_SECONDS = 60.0
+
 _running = True
 _stats = {"consumed": 0, "files_written": 0, "errors": 0}
+
+
+# ── Métricas Prometheus ───────────────────────────────────────
+
+class _NoMetric:
+    """Sustituto sin efecto cuando prometheus_client no está disponible."""
+
+    def inc(self, amount=1):
+        pass
+
+    def set(self, value):
+        pass
+
+    def set_to_current_time(self):
+        pass
+
+
+def _metric(kind, name: str, doc: str):
+    """Crea una métrica Prometheus (Counter/Gauge) o un sustituto inerte."""
+    return kind(name, doc) if kind is not None else _NoMetric()
+
+
+M_CONSUMED    = _metric(Counter, "iot_writer_records_consumed_total", "Registros consumidos de Kafka")
+M_FILES       = _metric(Counter, "iot_writer_files_written_total", "Ficheros NDJSON escritos en RustFS")
+M_BYTES       = _metric(Counter, "iot_writer_bytes_written_total", "Bytes escritos en RustFS")
+M_FLUSH_ERR   = _metric(Counter, "iot_writer_flush_errors_total", "Volcados a RustFS fallidos")
+M_BUFFER      = _metric(Gauge, "iot_writer_buffer_records", "Registros pendientes de volcar en memoria")
+M_LAST_FLUSH  = _metric(Gauge, "iot_writer_last_flush_timestamp_seconds",
+                        "Instante (epoch) del último volcado correcto")
+
+
+def start_metrics_server(port: int = METRICS_PORT) -> bool:
+    """Arranca el servidor HTTP de métricas Prometheus (0.0.0.0:port).
+
+    Si no hay ``prometheus_client``, el puerto es 0 o está ocupado, avisa y el
+    writer continúa sin métricas.
+
+    Returns:
+        True si el servidor quedó escuchando.
+    """
+    if not port or start_http_server is None:
+        print(f"[writer] ⚠ Métricas Prometheus desactivadas (puerto={port})")
+        return False
+    try:
+        start_http_server(port, addr="0.0.0.0")
+        print(f"[writer] Métricas Prometheus en http://0.0.0.0:{port}/metrics")
+        return True
+    except OSError as e:
+        print(f"[writer] ⚠ No se pudo abrir el puerto de métricas {port} ({e}); sigo sin métricas")
+        return False
+
+
+# ── Política de volcado (lógica pura, testeable) ──────────────
+
+def backoff_delay(failures: int) -> float:
+    """Espera (s) tras ``failures`` volcados fallidos seguidos: exponencial con tope.
+
+    Args:
+        failures: Nº de fallos consecutivos (>= 1 para tener espera).
+
+    Returns:
+        0 si no hay fallos; si no, ``2 * 2**(failures-1)`` limitado a 60 s.
+    """
+    if failures <= 0:
+        return 0.0
+    return min(BACKOFF_MAX_SECONDS, BACKOFF_BASE_SECONDS * (2 ** (failures - 1)))
+
+
+def buffer_is_full(buffered: int, max_buffer: int = WRITER_MAX_BUFFER) -> bool:
+    """True si el buffer en memoria alcanzó el máximo y hay que dejar de consumir."""
+    return max_buffer > 0 and buffered >= max_buffer
 
 
 def _signal_handler(sig, frame):
@@ -127,6 +214,9 @@ def _flush(client, records: list[dict]) -> bool:
             ContentType="application/json",
         )
         _stats["files_written"] += 1
+        M_FILES.inc()
+        M_BYTES.inc(len(data))
+        M_LAST_FLUSH.set_to_current_time()
         print(
             f"[writer] ✓ {len(records)} registros → "
             f"s3://{S3_BUCKET}/{object_name} ({len(data)/1024:.1f} KB)"
@@ -134,6 +224,7 @@ def _flush(client, records: list[dict]) -> bool:
         return True
     except Exception as e:
         _stats["errors"] += 1
+        M_FLUSH_ERR.inc()
         print(f"[writer] ✗ Error escribiendo en RustFS: {e}")
         return False
 
@@ -161,8 +252,13 @@ def run():
     consumer.subscribe([KAFKA_TOPIC])
     print(f"[writer] Suscrito a '{KAFKA_TOPIC}'. Ctrl+C para detener.\n")
 
+    start_metrics_server()
+
     window: list[dict] = []
     window_start = time.monotonic()
+    failures = 0              # volcados fallidos consecutivos
+    next_attempt = 0.0        # no reintentar el volcado antes de este instante (monotonic)
+    paused = False
 
     try:
         while _running:
@@ -178,24 +274,57 @@ def run():
                     record = json.loads(msg.value().decode("utf-8"))
                     window.append(record)
                     _stats["consumed"] += 1
+                    M_CONSUMED.inc()
                     if len(window) % 50 == 0:
                         print(f"[writer] ← {len(window)} en ventana actual...")
                 except Exception as e:
                     _stats["errors"] += 1
                     print(f"[writer] ✗ Mensaje inválido: {e}")
+            M_BUFFER.set(len(window))
 
-            if time.monotonic() - window_start >= WINDOW_SECONDS:
-                if window and _flush(s3_client, window):
+            full = buffer_is_full(len(window))
+            now = time.monotonic()
+            if (now - window_start >= WINDOW_SECONDS or full) and now >= next_attempt:
+                if not window:
+                    window_start = now
+                elif _flush(s3_client, window):
                     try:
                         consumer.commit(asynchronous=False)
-                    except Exception:
-                        pass
+                    except Exception as e:
+                        print(f"[writer] ⚠ No se pudo confirmar el offset: {e}")
                     window = []
-                window_start = time.monotonic()
+                    failures = 0
+                    window_start = time.monotonic()
+                    M_BUFFER.set(0)
+                else:
+                    failures += 1
+                    delay = backoff_delay(failures)
+                    next_attempt = time.monotonic() + delay
+                    print(f"[writer] ⚠ Volcado fallido #{failures}; reintento en {delay:.0f}s "
+                          f"({len(window)} registros en memoria)")
+
+            # Contrapresión: con el buffer lleno se pausa el consumo (sin descartar datos)
+            # y se reanuda cuando un volcado vacía la ventana.
+            full = buffer_is_full(len(window))
+            if full and not paused:
+                consumer.pause(consumer.assignment())
+                paused = True
+                print(f"[writer] ⛔ Buffer lleno ({len(window)} >= {WRITER_MAX_BUFFER}): "
+                      "consumo en pausa hasta que RustFS vuelva a aceptar escrituras")
+            elif paused and not full:
+                consumer.resume(consumer.assignment())
+                paused = False
+                print("[writer] ▶ Buffer vaciado: consumo reanudado")
 
     finally:
-        if window:
-            _flush(s3_client, window)
+        if window and _flush(s3_client, window):
+            try:
+                consumer.commit(asynchronous=False)
+            except Exception as e:
+                print(f"[writer] ⚠ No se pudo confirmar el offset final: {e}")
+        elif window:
+            print(f"[writer] ✗ {len(window)} registros sin volcar al salir; "
+                  "se releerán desde el último offset confirmado")
         consumer.close()
         print(f"\n[writer] Detenido. Stats: {_stats}")
 
