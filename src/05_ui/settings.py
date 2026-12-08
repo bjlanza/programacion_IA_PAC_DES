@@ -8,6 +8,7 @@ Variables de entorno:
   S3_ENDPOINT, S3_ACCESS_KEY, S3_SECRET_KEY, S3_BUCKET — RustFS (cold path)
   ALERT_THRESHOLD, REFRESH_SECONDS                     — umbral de alerta y auto-refresco
   FASTAPI_URL, FLINK_URL, KAFKA_BROKER                 — servicios consultados
+  PROMETHEUS_URL, GRAFANA_URL, REDPANDA_ADMIN_URL      — comprobaciones de Pipeline Health
 """
 
 import os
@@ -42,3 +43,9 @@ FLINK_URL       = os.getenv("FLINK_URL",   "http://jobmanager:8081")
 """URL base de la API REST de Flink (JobManager)."""
 KAFKA_BROKER    = os.getenv("KAFKA_BROKER", "redpanda:29092")
 """Bootstrap server de Kafka/Redpanda."""
+PROMETHEUS_URL  = os.getenv("PROMETHEUS_URL", "http://prometheus:9090")
+"""URL base de Prometheus (red interna Docker)."""
+GRAFANA_URL     = os.getenv("GRAFANA_URL", "http://grafana:3000")
+"""URL base de Grafana (red interna Docker)."""
+REDPANDA_ADMIN_URL = os.getenv("REDPANDA_ADMIN_URL", "http://redpanda:9644")
+"""URL base de la Admin API de Redpanda (puerto interno 9644)."""

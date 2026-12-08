@@ -11,6 +11,7 @@ y ``query_lambda_federated``. El Parquet requiere haber ejecutado el alias ``com
 """
 
 import time
+from datetime import date
 
 import duckdb
 import pandas as pd
@@ -26,6 +27,7 @@ from datasources import (
     query_cold_path,
     query_cold_parquet,
     query_lambda_federated,
+    run_compaction,
     LAMBDA_ROW_LIMIT,
 )
 
@@ -63,6 +65,29 @@ def render() -> None:
         "Parquet = capa batch: columnar, comprimido y tipado; se genera con el alias `compact`, "
         "así que está vacío hasta ejecutarlo."
     )
+
+    with st.expander("📦 Compactar a Parquet ahora", expanded=False):
+        st.caption("Ejecuta `compact_to_parquet.py` (NDJSON clean/ → Parquet con deduplicación).")
+        k1, k2, k3 = st.columns(3)
+        with k1:
+            solo_dia = st.checkbox("Solo un día", key="compact_use_day")
+            dia = st.date_input("Día (--day)", value=date.today(), key="compact_day", disabled=not solo_dia)
+        with k2:
+            dry = st.checkbox("Solo simular (--dry-run)", key="compact_dry")
+        with k3:
+            run_compact = st.button("📦 Compactar a Parquet ahora", key="compact_run")
+        if run_compact:
+            with st.spinner("Compactando NDJSON → Parquet (hasta 5 min)..."):
+                rc, salida = run_compaction(dia.strftime("%Y-%m-%d") if solo_dia else None, dry)
+            st.code(salida or "(sin salida)", language="text")
+            if rc == 0:
+                st.success("Simulación completada." if dry else "Compactación completada.")
+                if not dry:
+                    query_cold_parquet.clear()
+            elif rc == 1:
+                st.error("La escritura falló (código 1). El Parquet anterior sigue intacto.")
+            else:
+                st.error(f"La compactación terminó con error (código {rc}).")
 
     if run_lambda:
         with st.spinner("Consultando InfluxDB (hot path)..."):

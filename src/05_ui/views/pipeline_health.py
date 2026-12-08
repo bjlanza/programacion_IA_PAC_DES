@@ -1,11 +1,12 @@
 """Pestaña 🏥 Pipeline Health: servicios, jobs Flink y topics Kafka.
 
 Vista del dashboard Streamlit (src/05_ui/app.py). Comprueba por HTTP FastAPI,
-InfluxDB, Flink y RustFS, lista los jobs de Flink con su estado, la existencia de
+InfluxDB, Flink, RustFS, Prometheus, Grafana y Redpanda, lista los jobs de Flink con su estado, la existencia de
 los topics 'sensors_raw', 'sensors_clean', 'sensors_verified' y 'sensors_invalid',
 y los recursos del clúster Flink. Se refresca automáticamente.
 
-Variables de entorno (vía settings.py): INFLUX_URL, S3_ENDPOINT, FASTAPI_URL, FLINK_URL.
+Variables de entorno (vía settings.py): INFLUX_URL, S3_ENDPOINT, FASTAPI_URL, FLINK_URL,
+PROMETHEUS_URL, GRAFANA_URL, REDPANDA_ADMIN_URL.
 """
 
 import pandas as pd
@@ -17,10 +18,15 @@ from settings import (
     S3_ENDPOINT,
     FASTAPI_URL,
     FLINK_URL,
+    PROMETHEUS_URL,
+    GRAFANA_URL,
+    REDPANDA_ADMIN_URL,
 )
 from datasources import (
     get_flink_jobs,
     get_kafka_offsets,
+    get_topic_stats,
+    check_http_service,
 )
 
 
@@ -34,30 +40,24 @@ def render() -> None:
     # ── Servicios ────────────────────────────────────────────
     st.markdown("### Servicios")
     services = {
-        "FastAPI":   (FASTAPI_URL + "/health",         "GET"),
-        "InfluxDB":  (INFLUX_URL + "/health",           "GET"),
-        "Flink":     (FLINK_URL + "/overview",          "GET"),
+        "FastAPI":    FASTAPI_URL + "/health",
+        "InfluxDB":   INFLUX_URL + "/health",
+        "Flink":      FLINK_URL + "/overview",
+        "RustFS":     f"http://{S3_ENDPOINT}/health",
+        "Prometheus": PROMETHEUS_URL + "/-/ready",
+        "Grafana":    GRAFANA_URL + "/api/health",
+        "Redpanda":   REDPANDA_ADMIN_URL + "/v1/status/ready",
     }
-    rustfs_url = f"http://{S3_ENDPOINT}/health"
-
-    svc_cols = st.columns(4)
-    for idx, (name, (url, _)) in enumerate(services.items()):
-        with svc_cols[idx]:
-            try:
-                r = requests.get(url, timeout=3)
-                if r.ok:
+    items = list(services.items())
+    for ini in range(0, len(items), 4):
+        svc_cols = st.columns(4)
+        for col, (name, url) in zip(svc_cols, items[ini:ini + 4]):
+            with col:
+                ok, detalle = check_http_service(url)
+                if ok:
                     st.success(f"🟢 **{name}**\n\nOK")
                 else:
-                    st.error(f"🔴 **{name}**\n\nHTTP {r.status_code}")
-            except Exception:
-                st.error(f"🔴 **{name}**\n\nSin respuesta")
-
-    with svc_cols[3]:
-        try:
-            r = requests.get(rustfs_url, timeout=3)
-            st.success("🟢 **RustFS**\n\nOK") if r.ok else st.error(f"🔴 **RustFS**\n\nHTTP {r.status_code}")
-        except Exception:
-            st.error("🔴 **RustFS**\n\nSin respuesta")
+                    st.error(f"🔴 **{name}**\n\n{detalle if detalle != 'Sin respuesta' else 'No disponible'}")
 
     st.divider()
 
@@ -70,11 +70,13 @@ def render() -> None:
         jobs_df = pd.DataFrame(jobs)
         # Colorear estado
         def _color_estado(val):
-            """Estilo CSS de la celda de estado: verde si RUNNING, rojo si FAILED/CANCELED."""
+            """Estilo CSS de la celda de estado: verde si RUNNING, rojo si FAILED, gris si CANCELED."""
             if val == "RUNNING":
                 return "background-color: #1a4a1a; color: #4caf50"
-            if val in ("FAILED", "CANCELED"):
+            if val == "FAILED":
                 return "background-color: #4a1a1a; color: #f44336"
+            if val == "CANCELED":
+                return "background-color: #3a3a3a; color: #bdbdbd"
             return ""
 
         st.dataframe(
@@ -84,11 +86,14 @@ def render() -> None:
         )
 
         running = sum(1 for j in jobs if j["estado"] == "RUNNING")
-        failed  = sum(1 for j in jobs if j["estado"] in ("FAILED", "CANCELED"))
-        c1, c2, c3 = st.columns(3)
+        failed   = sum(1 for j in jobs if j["estado"] == "FAILED")
+        canceled = sum(1 for j in jobs if j["estado"] == "CANCELED")
+        c1, c2, c3, c4 = st.columns(4)
         c1.metric("Jobs RUNNING", running)
         c2.metric("Jobs FAILED",  failed,  delta=f"-{failed}" if failed else None, delta_color="inverse")
-        c3.metric("Jobs total",   len(jobs))
+        c3.metric("Jobs CANCELED", canceled,
+                  help="Normal tras flink-restart o pipeline-reset: los jobs antiguos quedan CANCELED.")
+        c4.metric("Jobs total",   len(jobs))
 
     st.divider()
 
@@ -99,9 +104,19 @@ def render() -> None:
     if all(v["estado"] == "sin conexión" for v in offsets.values()):
         st.warning("No se puede conectar con Redpanda (`redpanda:29092`)")
     else:
+        stats = get_topic_stats(tuple(topics_check))
         topic_rows = []
         for t, info in offsets.items():
-            topic_rows.append({"topic": t, "particiones": info["particiones"], "estado": info["estado"]})
+            s = stats.get(t, {})
+            n = s.get("mensajes")
+            lag = s.get("lag") or {}
+            topic_rows.append({
+                "topic": t,
+                "particiones": info["particiones"],
+                "estado": info["estado"],
+                "mensajes": f"{n:,}" if n is not None else "—",
+                "lag por consumer group": ", ".join(f"{g}: {v:,}" for g, v in lag.items()) or "—",
+            })
         st.dataframe(pd.DataFrame(topic_rows), width='stretch', hide_index=True)
 
     st.divider()

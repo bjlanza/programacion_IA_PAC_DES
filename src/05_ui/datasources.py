@@ -16,7 +16,10 @@ Variables de entorno: ver settings.py. No se ejecuta directamente; lo importa ap
 
 import warnings
 import json
+import subprocess
+import sys
 import time
+from pathlib import Path
 import duckdb
 import pandas as pd
 import requests
@@ -42,6 +45,11 @@ from settings import (
 )
 
 warnings.simplefilter("ignore", MissingPivotFunction)
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+"""Raíz del repositorio (dos niveles sobre src/05_ui)."""
+COMPACT_SCRIPT = REPO_ROOT / "src" / "03_storage" / "compact_to_parquet.py"
+"""Script CLI de compactación NDJSON -> Parquet."""
 
 # Máximo de filas que devuelve cada fuente (hot / cold) en la query Lambda.
 LAMBDA_ROW_LIMIT = 5000
@@ -518,3 +526,102 @@ def check_services() -> dict:
     except Exception:
         status["Kafka"] = False
     return {k: status[k] for k in ("FastAPI", "Flink", "Kafka", "InfluxDB")}
+
+
+# ── Compactación a Parquet (botón de Lambda Query) ────────────
+
+def run_compaction(day: str | None = None, dry_run: bool = False, timeout: int = 300) -> tuple[int, str]:
+    """Ejecuta ``compact_to_parquet.py`` como subproceso.
+
+    Args:
+        day: Día ``YYYY-MM-DD`` a compactar, o ``None`` para todos.
+        dry_run: Si es ``True`` añade ``--dry-run`` (no escribe).
+        timeout: Segundos máximos de ejecución.
+
+    Returns:
+        ``(código_de_salida, salida)``. 0 correcto, 1 escritura fallida (el
+        Parquet anterior sigue intacto), 2 ``--day`` inválido, -1 si no se pudo
+        lanzar o se agotó el tiempo (``salida`` explica el motivo).
+    """
+    cmd = [sys.executable, str(COMPACT_SCRIPT)]
+    if day:
+        cmd += ["--day", day]
+    if dry_run:
+        cmd.append("--dry-run")
+    try:
+        r = subprocess.run(cmd, cwd=str(REPO_ROOT), capture_output=True, text=True,
+                           timeout=timeout, encoding="utf-8", errors="replace")
+    except subprocess.TimeoutExpired:
+        return -1, f"Tiempo de espera agotado ({timeout} s)."
+    except Exception as e:
+        return -1, f"No se pudo ejecutar la compactación: {e}"
+    return r.returncode, ((r.stdout or "") + (r.stderr or "")).strip()
+
+
+# ── Offsets, lag y servicios extra (Pipeline Health) ──────────
+
+LAG_GROUPS = ("py-rustfs-writer", "flink-normalization", "flink-analytics", "flink-hash-verifier")
+"""Consumer groups cuyo lag se muestra (escritor RustFS y jobs Flink)."""
+
+
+@st.cache_data(ttl=10, show_spinner=False)
+def get_topic_stats(topics: tuple, groups: tuple = LAG_GROUPS) -> dict:
+    """Mensajes por topic y lag por consumer group. Cacheado 10 s; nunca lanza.
+
+    Lag = high watermark - offset confirmado del grupo (suma de particiones).
+    Solo se informan los grupos con offsets confirmados en el topic.
+
+    Args:
+        topics: Nombres de topics.
+        groups: ``group.id`` a consultar.
+
+    Returns:
+        ``{topic: {"mensajes": int | None, "lag": {grupo: int}}}``; ``mensajes``
+        es ``None`` si Kafka no responde.
+    """
+    out = {t: {"mensajes": None, "lag": {}} for t in topics}
+    for t in topics:
+        try:
+            marcas = _topic_watermarks(t, "streamlit-offset-checker")
+        except Exception:
+            continue
+        out[t]["mensajes"] = sum(h - lo for lo, h in marcas.values()) if marcas else 0
+        if not marcas:
+            continue
+        for g in groups:
+            c = None
+            try:
+                c = Consumer({
+                    "bootstrap.servers": KAFKA_BROKER, "group.id": g,
+                    "enable.auto.commit": False, "socket.timeout.ms": 3000,
+                })
+                comm = c.committed([TopicPartition(t, p) for p in marcas], timeout=3)
+                validos = [tp for tp in comm if tp.offset >= 0]
+                if validos:
+                    out[t]["lag"][g] = sum(max(marcas[tp.partition][1] - tp.offset, 0) for tp in validos)
+            except Exception:
+                pass
+            finally:
+                if c is not None:
+                    try:
+                        c.close()
+                    except Exception:
+                        pass
+    return out
+
+
+@st.cache_data(ttl=10, show_spinner=False)
+def check_http_service(url: str) -> tuple[bool, str]:
+    """GET con timeout corto. Cacheado 10 s; nunca lanza.
+
+    Args:
+        url: URL completa a consultar.
+
+    Returns:
+        ``(ok, detalle)`` con ``"OK"``, ``"HTTP <código>"`` o ``"Sin respuesta"``.
+    """
+    try:
+        r = requests.get(url, timeout=3)
+        return r.ok, "OK" if r.ok else f"HTTP {r.status_code}"
+    except Exception:
+        return False, "Sin respuesta"
