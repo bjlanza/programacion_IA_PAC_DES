@@ -5,14 +5,14 @@ Retos que exigen modificar el sistema, medirlo y justificar decisiones. Parten d
 
 !!! info "Ficha del nivel"
     - **Nivel:** intermedio.
-    - **Requisitos:** haber completado los retos básicos; saber lanzar y relanzar jobs Flink (`flink-restart`, `flink-jobs`); nociones de SQL y de `git`.
+    - **Requisitos:** haber completado los retos básicos; saber lanzar y relanzar jobs Flink (`flink-restart`, `flink-jobs`); nociones de SQL y de terminal Linux.
     - **Tiempo estimado:** 8-10 horas (preguntas: 2 h; tareas: 6-8 h).
     - **Autoestudio:** Son retos de autoestudio: no hay que entregar nada; úsalos para practicar y comprobar lo que sabes.
 
 !!! warning "Cuida el entorno"
     Muchas tareas cambian configuración o jobs. Anota siempre cómo dejar el sistema como estaba y comprueba
     con `verify` al terminar. Los alias `reanudar`, `resume`, `estado` y `reset-pipeline` (parada y reanudación del
-    Codespace) los incorpora otro cambio del proyecto: úsalos solo si aparecen en tu `aliases`.
+    Codespace) están en tu `aliases`; `reset-pipeline` es destructivo (pide escribir `SI`).
 
 ---
 
@@ -55,7 +55,7 @@ Retos que exigen modificar el sistema, medirlo y justificar decisiones. Parten d
 - **Objetivo:** entender cómo se propaga una variable de entorno por el stack.
 - **Pasos:**
     1. Localiza dónde se lee `ALERT_THRESHOLD` (job de analítica, API y Streamlit) y en qué proceso corre cada uno.
-    2. Cambia el valor en `.devcontainer/.env` (este fichero no va a git) a 75 y averigua qué procesos debes reiniciar (API, Streamlit, job Flink) para que el cambio surta efecto.
+    2. Cambia el valor en `.devcontainer/.env` (fichero local de configuración del Codespace) a 75 y averigua qué procesos debes reiniciar (API, Streamlit, job Flink) para que el cambio surta efecto.
     3. Demuestra el efecto: ¿qué máquinas pasan a alerta con 75 y no con 80?
 - **Lo has conseguido si…** el cambio se refleja igual en los tres componentes y puedes restaurar el valor original (`verify` sigue en verde).
 
@@ -99,8 +99,8 @@ Retos que exigen modificar el sistema, medirlo y justificar decisiones. Parten d
 
 - **Objetivo:** modificar el job de analítica y redesplegarlo.
 - **Pasos:**
-    1. En una rama, copia el job de analítica a otro fichero en `jobs/` (por ejemplo, con ventana de 5 minutos o ventana deslizante `HOP`) y deja que escriba a un `measurement` distinto.
-    2. Lanza el job con `flink-run -py /opt/flink/jobs/<tu_job>.py -d` (o con `flink-restart` si lo registras).
+    1. Copia el job de analítica a otro fichero en `jobs/` (por ejemplo, con ventana de 5 minutos o ventana deslizante `HOP`) y deja que escriba a un `measurement` distinto.
+    2. Lanza el job con `flink-run -py /opt/flink/jobs/<tu_job>.py -d` (`flink-restart` y `reanudar` solo gestionan los 3 jobs del proyecto, definidos en `PL_JOBS` de `.devcontainer/pipeline_lib.sh`; tu job nuevo no se relanza solo salvo que lo añadas ahí).
     3. Comprueba con `flink-jobs` y en Flink UI que está RUNNING, y compara en InfluxDB ambas agregaciones.
 - **Lo has conseguido si…** el job corre sin errores en Flink UI, ves el nuevo `measurement` con datos coherentes y el job original sigue funcionando.
 
@@ -131,7 +131,7 @@ Retos que exigen modificar el sistema, medirlo y justificar decisiones. Parten d
 `dificultad: media · tiempo: 75 min`
 
 - **Objetivo:** escribir código y pruebas a la vez.
-- **Pasos:** en una rama, añade a `src/processing/validators.py` una regla nueva (por ejemplo, `device_id` con formato `machine-NNN`, o rango válido de temperatura por unidad) con docstring estilo Google. Crea sus tests en `tests/` siguiendo el estilo de `test_processing.py` y ejecútalos con `python -m uv run pytest tests/test_processing.py -q`.
+- **Pasos:** añade a `src/processing/validators.py` una regla nueva (por ejemplo, `device_id` con formato `machine-NNN`, o rango válido de temperatura por unidad) con docstring estilo Google. Crea sus tests en `tests/` siguiendo el estilo de `test_processing.py` y ejecútalos con `python -m uv run pytest tests/test_processing.py -q`.
 - **Lo has conseguido si…** tienes al menos un caso válido, uno inválido y un caso límite, y pytest sigue en verde con los tests existentes.
 
 ### Tarea I9. Añadir una dependencia con uv
@@ -147,7 +147,7 @@ Retos que exigen modificar el sistema, medirlo y justificar decisiones. Parten d
 `dificultad: media-alta · tiempo: 90 min`
 
 - **Objetivo:** observar y cuantificar duplicados.
-- **Pasos:** con el pipeline recibiendo datos, detén y reanuda el Codespace (alias `reanudar` o `resume`, si está disponible; si no, simula con `flink-restart`). Consulta el cold path con DuckDB buscando pares `(device_id, ts)` repetidos y mira el estado con `estado` o `flink-status`. Cuantifica cuántos duplicados hay y en qué tramo temporal.
+- **Pasos:** con el pipeline recibiendo datos, detén y reanuda el Codespace (alias `reanudar` o `resume`; para simular solo la parte de Flink, usa `flink-restart`). Consulta el cold path con DuckDB buscando pares `(device_id, ts)` repetidos y mira el estado con `estado` o `flink-status`. Cuantifica cuántos duplicados hay y en qué tramo temporal.
 - **Lo has conseguido si…** tu consulta localiza los duplicados y la deduplicación propuesta no elimina lecturas legítimas.
 
 ---

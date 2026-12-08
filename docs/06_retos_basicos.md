@@ -102,7 +102,7 @@ Cada tarea indica **objetivo**, **pasos** y **Lo has conseguido si…**, una com
 `dificultad: baja-media · tiempo: 40 min`
 
 - **Objetivo:** reproducir en un notebook la normalización de Flink.
-- **Pasos:** abre `nb`, crea un notebook nuevo en `notebooks/` (no lo subas al repositorio si no te lo piden), consume 50 mensajes de `sensors_raw` con `confluent_kafka` (o léelos de los ficheros NDJSON), aplica tu propia conversión a Celsius y compara con `temperature_c` de `sensors_clean`.
+- **Pasos:** abre `nb`, crea un notebook nuevo en `notebooks/` (es un cuaderno de trabajo propio), consume 50 mensajes de `sensors_raw` con `confluent_kafka` (o léelos de los ficheros NDJSON), aplica tu propia conversión a Celsius y compara con `temperature_c` de `sensors_clean`.
 - **Lo has conseguido si…** las diferencias son inferiores al redondeo y sabes explicar cualquier discrepancia.
 
 ### Tarea B6. Mirar el datalake

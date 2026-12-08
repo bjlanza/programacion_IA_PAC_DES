@@ -619,11 +619,11 @@ Solución: cambiar el rango en Grafana a "Last 3 hours" o "Last 6 hours".
 **Causa 2 — Datasource mal configurado**
 ```bash
 # Verificar que InfluxDB responde desde Grafana
-curl -s -u admin:admin123 \
+curl -s -u admin:Ilerna_Programaci0n \
   "http://grafana:3000/api/datasources" | python3 -m json.tool | grep -E "name|url|type"
 
 # Health del datasource (ID 1 = InfluxDB)
-curl -s -u admin:admin123 "http://grafana:3000/api/datasources/1/health"
+curl -s -u admin:Ilerna_Programaci0n "http://grafana:3000/api/datasources/1/health"
 ```
 
 **Causa 3 — Query Flux con bucket o measurement incorrecto**

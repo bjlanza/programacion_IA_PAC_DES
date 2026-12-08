@@ -70,8 +70,8 @@ def render() -> None:
                            [InfluxDB]           [kafka_to_rustfs.py]
                         (hot path, <1min)       [RustFS NDJSON]
                                 |               (cold path, 60s)
-                           [FastAPI]
-                           [Streamlit ← este dashboard]
+                           [FastAPI]                   |  compact (batch)
+                           [Streamlit ← este dashboard]  [RustFS Parquet]
     ```
     """)
 
@@ -86,8 +86,10 @@ def render() -> None:
         ("GET",  "/machines/status", "Estado actual de todas las máquinas"),
         ("GET",  "/machines/{id}",   "Detalle de una máquina específica"),
         ("GET",  "/alerts",          "Últimas alertas activas"),
+        ("GET",  "/stats",           "Estadísticas globales de las máquinas"),
         ("POST", "/model/train",     "Entrena el modelo IsolationForest con datos recientes"),
-        ("POST", "/model/predict",   "Predice anomalías para un batch de lecturas"),
+        ("GET",  "/model/status",    "Estado del modelo (entrenado o no, estadísticas)"),
+        ("GET",  "/machines/{id}/predict", "Predice si una temperatura es anómala (IsolationForest)"),
     ]
     for method, path, desc in endpoints_data:
         badge = ":blue[GET]" if method == "GET" else ":orange[POST]"
@@ -135,23 +137,31 @@ def render() -> None:
     st.code("""
 # Desde el directorio raíz del proyecto (o usar los aliases):
 
+# 0. Primera vez (una sola vez por Codespace): topics, bucket, jobs Flink y aliases
+source .devcontainer/init_pipeline.sh
+
 # 1. Simulador de sensores (publica en MQTT)
 python src/01_ingestion/sensor_simulator.py --machines 5 --fault-rate 0.1
-# alias: sim
+# alias: sim   ·   opciones: --seed N (repetible), --anomaly-rate R, --reset-chain
 
 # 2. Bridge MQTT → Redpanda
 python src/01_ingestion/mqtt_to_redpanda_bridge.py
 # alias: bridge
 
-# 3. Jobs Flink (desde el jobmanager)
+# 3. Jobs Flink: los lanza init_pipeline.sh; para relanzarlos restaurando su último checkpoint
 flink-restart
+# alias: flink-jobs / flink-status / flink-logs / tm-health
 
 # 3b. Tras parar/reanudar el Codespace (no borra datos)
-# alias: reanudar (o resume)  ·  panel: estado  ·  de cero: reset-pipeline
+# alias: reanudar (o resume)  ·  panel: estado  ·  de cero: reset-pipeline (pide SI)
 
 # 4. Cold path: Kafka → RustFS (ya lo arranca init_pipeline.sh)
 python src/03_storage/kafka_to_rustfs.py
 # alias: rustfs-writer   ·  estado: rustfs-status  ·  log: rustfs-log
+
+# Capa batch: compactar el NDJSON a Parquet (datalake/parquet/)
+python src/03_storage/compact_to_parquet.py
+# alias: compact [--day YYYY-MM-DD] [--dry-run]
 
 # Ver el contenido del bucket sin consola web
 python tests/list_datalake.py --preview
@@ -165,6 +175,21 @@ uvicorn src.api.main:app --host 0.0.0.0 --port 8000 --reload
 streamlit run src/05_ui/app.py --server.port 8501
 # alias: ui
     """, language="bash")
+
+    st.markdown("""
+    ### Aliases disponibles
+
+    `aliases` los lista en la terminal.
+
+    | Grupo | Alias |
+    |-------|-------|
+    | **Pipeline** | `sim`, `bridge`, `mqtt-sub`, `mqtt-install` (instala `mosquitto-clients`), `procesos-parar bridge` o `procesos-parar todos` |
+    | **Flink** | `flink-jobs`, `flink-list`, `flink-status`, `flink-logs`, `flink-run`, `flink-restart`, `tm-health` |
+    | **Almacenamiento** | `rustfs-writer`, `rustfs-status`, `rustfs-log`, `compact`, `s3` (AWS CLI), `s3web` (start, stop, status) |
+    | **Web** | `api` (:8000), `ui` (:8501), `docs` (:8001), `nb` (:8888) |
+    | **Diagnóstico** | `dps`, `dc`, `resources`, `prom-targets`, `verify`, `verify-db`, `aliases` |
+    | **Reanudación** | `reanudar` (o `resume`), `estado`, `reset-pipeline` (destructivo) |
+    """)
 
     st.divider()
 
@@ -183,6 +208,7 @@ streamlit run src/05_ui/app.py --server.port 8501
         ("Flink UI",        "18081",       "Jobs y métricas Flink",          "—"),
         ("InfluxDB",        "18086",       "Series temporales (hot path)",   "admin / Ilerna_Programaci0n"),
         ("Streamlit",       "8501",       "Este dashboard",                 "—"),
+        ("Documentación",   "8001",       "Web MkDocs en local (alias `docs`; proceso del workspace, no contenedor)", "—"),
         ("JupyterLab",      "8888",       "Notebooks de análisis",          "—"),
         ("RustFS S3 API",    "19000",       "API S3 compatible",              "admin / Ilerna_Programaci0n"),
         ("RustFS Console",   "19001",       "Consola web RustFS (login puede fallar en Codespaces)", "admin / Ilerna_Programaci0n"),

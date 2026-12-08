@@ -242,12 +242,14 @@ Cada mensaje lleva un campo `hash` calculado como `SHA256(hash_anterior + payloa
 
 **¿Qué hace `init_pipeline.sh` al ejecutarlo?**
 
-1. Recrea los 4 topics Kafka en Redpanda (`sensors_raw`, `sensors_clean`, `sensors_verified`, `sensors_invalid`): borra y crea, así que **purga los mensajes** y reinicia la hash-chain.
+Es la inicialización de la **primera vez**. Si el pipeline ya estaba inicializado (existe `.state/pipeline_inicializado`) **no purga nada por sorpresa**: pregunta, y por defecto (Enter) reanuda como `reanudar`, sin borrar datos. El camino destructivo es explícito: `reset-pipeline` (o escribir `reset` y confirmar con `SI`). En la primera ejecución:
+
+1. Cancela los jobs anteriores, borra sus checkpoints y recrea los 4 topics Kafka en Redpanda (`sensors_raw`, `sensors_clean`, `sensors_verified`, `sensors_invalid`): borra y crea, así que **purga los mensajes** y reinicia la hash-chain (`.state/sim_chain_state.json`).
 2. Crea el bucket `datalake` en RustFS.
-3. Lanza los 3 jobs Flink (si no están ya corriendo): normalization, hash_verifier, analytics.
+3. Lanza los 3 jobs Flink (normalization, hash_verifier, analytics) con checkpoints cada 30 s y espera a que estén `RUNNING`.
 4. Arranca `kafka_to_rustfs.py` como proceso Python en background (cold path).
-5. Prepara las herramientas S3 opcionales (AWS CLI con la función `s3` y el cliente web s3manager en :19002). Si fallan, solo avisan.
-6. Añade aliases de desarrollo a `~/.bashrc` (`sim`, `bridge`, `api`, `ui`, `flink-jobs`, `rustfs-writer`, etc.).
+5. Marca el pipeline como inicializado y prepara las herramientas S3 opcionales (AWS CLI con la función `s3` y el cliente web s3manager en :19002). Si fallan, solo avisan.
+6. Añade aliases de desarrollo a `~/.bashrc` (`sim`, `bridge`, `api`, `ui`, `reanudar`, `estado`, `flink-jobs`, `rustfs-writer`, etc.).
 
 ---
 
@@ -379,7 +381,7 @@ Codespaces de 2 cores / 8GB RAM ejecuta simultáneamente: jobmanager (560MB), ta
 
 ---
 
-**¿Por qué `init_pipeline.sh` comprueba si hay exactamente 3 jobs RUNNING antes de lanzarlos? ¿Qué problema evita esa comprobación si se ejecuta el script dos veces seguidas?**
+**Si se ejecuta `init_pipeline.sh` dos veces seguidas, ¿por qué ya no vuelve a lanzar otros 3 jobs ni a purgar los topics, y qué problema evita eso (jobs duplicados, mensajes duplicados en `sensors_raw`)? ¿Qué diferencia hay entre `reanudar` y `reset-pipeline`?**
 
 ---
 
@@ -423,7 +425,7 @@ Codespaces de 2 cores / 8GB RAM ejecuta simultáneamente: jobmanager (560MB), ta
 
 ---
 
-**Si añadiéramos una sexta máquina al simulador (`--machines 6`), ¿qué cambios habría que hacer en el pipeline? ¿Qué componentes se adaptan automáticamente y cuáles requieren configuración manual?**
+**Si añadiéramos una sexta máquina al simulador (un perfil nuevo en `MACHINE_PROFILES`, porque `--machines` solo admite de 1 a 5), ¿qué cambios habría que hacer en el pipeline? ¿Qué componentes se adaptan automáticamente y cuáles requieren configuración manual?**
 
 ---
 

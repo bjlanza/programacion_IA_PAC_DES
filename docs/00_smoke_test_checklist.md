@@ -6,7 +6,7 @@ Completa en orden: primero infraestructura, luego pipeline.
 > **Puertos externos** (los que usa el host/Codespaces):
 > MQTT=11883 · Kafka=19092 · Redpanda Console=18080 · Flink UI=18081
 > InfluxDB=18086 · RustFS S3=19000 · RustFS UI=19001 · S3 Web=19002 · Grafana=13000
-> FastAPI=8000 · Streamlit=8501 · Jupyter=8888
+> Prometheus=19090 · FastAPI=8000 · Streamlit=8501 · Jupyter=8888 · Documentación (MkDocs)=8001
 
 ---
 
@@ -16,6 +16,7 @@ Completa en orden: primero infraestructura, luego pipeline.
 - [ ] El script `start.sh` ha terminado mostrando `Infraestructura lista` (postStartCommand automático).
 - [ ] He ejecutado `source .devcontainer/init_pipeline.sh` y muestra `Pipeline listo`.
 - [ ] Existe `.devcontainer/docker-compose.yml`.
+- [ ] Existe `.devcontainer/.env` (lo crea solo `init_env.sh` desde `.env.example` al abrir el Codespace).
 - [ ] Existe `config/mosquitto.conf` con `listener 1883 0.0.0.0` y `allow_anonymous true`.
 
 ---
@@ -38,6 +39,9 @@ Comprobar que están **Up** (healthy donde aplica):
 - [ ] `rustfs` (RustFS) — Up (sin healthcheck: es normal que no ponga *healthy*)
 - [ ] `s3web` (cliente web S3) — Up (lo lanza `init_pipeline.sh`; opcional)
 - [ ] `grafana` — Up
+- [ ] `prometheus` — Up (métricas; UI en 19090)
+
+`dps` muestra lo mismo de forma más corta (todos los servicios del compose del Codespace).
 
 Si alguno está `Exited` o `unhealthy`:
 ```bash
@@ -72,6 +76,12 @@ En Codespaces: pestaña **Ports** → abrir cada puerto en el navegador.
 - [ ] **Grafana** (13000) — entra sin login (acceso anónimo; admin: `admin` / `Ilerna_Programaci0n`).
       Dashboards *Telemetría IoT* y *Redpanda / Kafka* con datos. Si algún panel falla:
       `python tests/check_grafana_panels.py`
+- [ ] **Grafana → dashboard *Salud del pipeline*** (datasource Prometheus) — paneles con datos de Redpanda, Flink,
+      InfluxDB y Grafana (los de la API solo con `api` arrancado)
+- [ ] **Prometheus** (19090) — `/targets` con los targets en `UP`. Desde la terminal: `prom-targets`
+      (columna `up`/`down`, job y error si lo hay). El target de FastAPI estará `down` mientras no lances `api`
+- [ ] **Documentación** (8001) — tras lanzar `docs` se carga esta web con recarga automática
+      (es un proceso del workspace, no un contenedor; sin `docs` el puerto no responde)
 
 ---
 
@@ -296,6 +306,8 @@ docker exec $JM flink run -py /opt/flink/jobs/flink_normalization_job.py &
 # 5. Flink Analítica + Alertas — Hito 3
 docker exec $JM flink run -py /opt/flink/jobs/flink_analytics_job.py &
 
+# Nota: init_pipeline.sh ya lanzó los 3 jobs (con checkpoints cada 30 s) y rustfs-writer;
+# los pasos 3-5 solo son necesarios si falta algún job. Para relanzarlos sin perder estado: flink-restart / reanudar.
 # (kafka_to_rustfs.py ya arrancó automáticamente con init_pipeline.sh)
 # Si necesitas relanzarlo: python src/03_storage/kafka_to_rustfs.py &  (alias: rustfs-writer)
 
@@ -310,6 +322,7 @@ streamlit run src/05_ui/app.py --server.port 8501
 
 - [ ] El bridge muestra mensajes: `↦ machine-XXX | XX.XX C/F/K → sensors_raw`
 - [ ] El bridge descarta mensajes corruptos con `WARNING Mensaje rechazado`
+- [ ] `estado` muestra contenedores, 3 jobs RUNNING con su último checkpoint reciente (< 1 min), procesos `bridge` y `rustfs-writer` vivos y, al final, `Todo en marcha` en «Qué hacer ahora»
 - [ ] En Flink UI (18081) → **Jobs** aparecen **3 jobs** en estado RUNNING:
   - [ ] `sensor-hash-chain-verifier` (Aportación A1)
   - [ ] `sensor-normalization` (Hito 2)
@@ -408,6 +421,18 @@ for o in objs[:5]:
 - [ ] Los archivos tienen extensión `.json` y contienen NDJSON válido ✅
 - [ ] En Streamlit pestaña "Lambda Query" → se puede ejecutar la consulta DuckDB ✅
 
+### A2b — Capa batch (compactación a Parquet)
+
+```bash
+compact --dry-run                    # muestra qué haría, sin escribir
+compact                              # NDJSON → Parquet (todos los días; --day YYYY-MM-DD para uno)
+s3 ls s3://datalake/parquet/ --recursive --human-readable
+```
+
+- [ ] `compact --dry-run` lista los días a compactar y termina sin errores ✅
+- [ ] `compact` escribe `datalake/parquet/year=.../month=.../day=.../data_0.parquet` ✅
+- [ ] Repetir `compact` no duplica filas (es idempotente: reescribe la partición del día) ✅
+
 ### A3 — IsolationForest (Detección de Anomalías ML)
 
 > **El entrenamiento es manual y bajo demanda.**
@@ -459,7 +484,7 @@ curl -s "http://localhost:8000/machines/machine-001/predict?temperature_c=95.0" 
 Marca solo si **todo lo anterior** está completado:
 
 **Infraestructura base:**
-- [ ] Los 8 contenedores Docker están Up/healthy
+- [ ] Todos los contenedores del compose están Up/healthy (`dps`), incluido `prometheus`
 - [ ] Los 3 jobs Flink están RUNNING (`flink-jobs`)
 - [ ] `kafka_to_rustfs.py` está corriendo (`pgrep -f kafka_to_rustfs`)
 
@@ -473,6 +498,7 @@ Marca solo si **todo lo anterior** está completado:
 **Aportaciones avanzadas:**
 - [ ] A1 — Hash-Chain: `sensors_verified` recibe mensajes íntegros, `sensors_invalid` detecta cadena rota
 - [ ] A2 — Lambda Cold Path: RustFS `datalake/clean/` contiene NDJSON particionado (Hive), DuckDB puede consultarlo con `read_json()`
+- [ ] A2b — Capa batch: `compact` genera Parquet en `datalake/parquet/`
 - [ ] A3 — IsolationForest: modelo entrenado, predicción devuelve `failure_prob` y `interpretation`
 
 ---
@@ -509,6 +535,25 @@ jupyter nbconvert --to notebook --execute notebooks/01_exploracion_datos.ipynb \
 
 ---
 
+## Fase 13 — Parar y reanudar (Flink con checkpoints)
+
+Con el pipeline en marcha y `sim` generando datos:
+
+```bash
+estado                 # panel: contenedores, jobs + último checkpoint, procesos, topics, qué hacer
+reanudar --dry-run     # muestra qué relanzaría, sin tocar nada
+reanudar               # relanza lo que falte desde su último checkpoint (no borra datos)
+```
+
+- [ ] `estado` muestra un checkpoint por job con antigüedad < 1 min (Flink guarda uno cada 30 s en el volumen `flink-checkpoints`)
+- [ ] Tras `flink-restart` los 3 jobs vuelven a RUNNING y `sensors_verified` sigue creciendo (la cadena de hashes no se rompe)
+- [ ] Tras parar y reanudar el Codespace, `postStartCommand` reanuda solo (log en `.state/reanudar.log`) y `estado` lo confirma
+- [ ] `procesos-parar bridge` detiene el bridge y `reanudar` lo vuelve a lanzar sin duplicarlo
+- [ ] `.state/sim_chain_state.json` existe (cadena de hashes del simulador; `.state/` la ignora git)
+- [ ] (Solo si quieres empezar de cero) `reset-pipeline` pide escribir `SI`, borra topics, checkpoints y cadena y relanza los 3 jobs
+
+---
+
 ## Apéndice — Comandos de recuperación
 
 ```bash
@@ -518,6 +563,15 @@ dps                   # estado (equivale a docker compose ps)
 # Si hay que recrearlos: Ctrl+Shift+P → "Codespaces: Rebuild Container".
 # NO usar "docker compose -f .devcontainer/docker-compose.yml up -d": crea un SEGUNDO
 # proyecto (nombre distinto al de Codespaces) y choca con los puertos.
+
+# Panel de estado, reanudar sin borrar datos, o reiniciar de cero (DESTRUCTIVO, pide SI)
+estado
+reanudar
+reset-pipeline
+
+# Estado de los targets de Prometheus y recursos de los contenedores
+prom-targets
+resources
 
 # Ver logs de un servicio
 docker logs $(docker ps -qf "label=com.docker.compose.service=jobmanager") --tail=100 -f

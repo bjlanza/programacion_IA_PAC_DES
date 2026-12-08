@@ -347,13 +347,22 @@ Seguir este orden cuando el pipeline no funciona:
 |---|---|
 | `flink-jobs` | Lista jobs RUNNING con nombre |
 | `flink-list` | Lista jobs (JSON raw, todos los estados) |
-| `flink-restart` | Relanza los 3 jobs Flink |
-| `sim` | Simulador de sensores (5 máquinas) |
+| `flink-status` | Jobs + TaskManagers (slots libres) |
+| `flink-logs` | Últimas 20 líneas del log de cada job (en el jobmanager) |
+| `flink-run` | `flink run` dentro del jobmanager |
+| `flink-restart` | Cancela y relanza los 3 jobs Flink restaurando su último checkpoint |
+| `tm-health` | Reinicios, OOM y consumo del TaskManager |
+| `sim` | Simulador de sensores (5 máquinas; admite `--seed`, `--anomaly-rate`, `--reset-chain`) |
+| `reanudar` / `estado` / `reset-pipeline` | Reanudar sin borrar datos / panel de estado / reinicio de cero (destructivo, pide `SI`) |
+| `procesos-parar` | Detiene procesos en background (`procesos-parar bridge` o `todos`) |
+| `mqtt-sub` / `mqtt-install` | Escucha `sensors/telemetry` / instala `mosquitto-clients` |
 | `bridge` | Puente MQTT → Redpanda |
 | `rustfs-writer` | Writer Python directo sensors_clean → RustFS |
 | `rustfs-status` / `rustfs-log` | Estado y log del writer del cold path |
 | `s3` | AWS CLI contra RustFS (`s3 ls s3://datalake/ --recursive`) |
 | `s3web` | Cliente web S3 en :19002 (`s3web start\|stop\|status`) |
+| `compact` | Capa batch: NDJSON -> Parquet en `s3://datalake/parquet/` (`--day`, `--dry-run`) |
+| `prom-targets` | Estado (up/down) de los targets de Prometheus (UI en :19090/targets) |
 | `dps` / `dc` | Estado de contenedores / `docker compose` del proyecto de Codespaces (`dc logs grafana`) |
 | `python tests/list_datalake.py` | Contenido del bucket sin consola web |
 | `python tests/check_grafana_panels.py` | Error real de cada panel de Grafana |
@@ -362,3 +371,6 @@ Seguir este orden cuando el pipeline no funciona:
 | `resources` | CPU, RAM, disco y stats de contenedores |
 | `api` | Lanza FastAPI en :8000 |
 | `ui` | Lanza Streamlit en :8501 |
+| `docs` | Documentación web (MkDocs) en :8001 |
+| `nb` | JupyterLab en :8888 |
+| `aliases` | Lista de aliases en la terminal |

@@ -5,13 +5,13 @@ Requieren haber practicado los niveles [básico](06_retos_basicos.md) e [interme
 
 !!! info "Ficha del nivel"
     - **Nivel:** avanzado.
-    - **Requisitos:** soltura con Flink (Table API y DataStream), Kafka, DuckDB, `git` y `uv`; haber leído la [ficha técnica](02_ficha_tecnica.md) y las [preguntas de teoría](04_preguntas_teoria.md).
+    - **Requisitos:** soltura con Flink (Table API y DataStream), Kafka, DuckDB y `uv`; haber leído la [ficha técnica](02_ficha_tecnica.md) y las [preguntas de teoría](04_preguntas_teoria.md).
     - **Tiempo estimado:** 15-20 horas (preguntas: 3 h; tareas: 12-17 h). Elige las tareas que más te interesen si el tiempo es limitado.
     - **Autoestudio:** Son retos de autoestudio: no hay que entregar nada; úsalos para practicar y comprobar lo que sabes.
 
-!!! warning "Trabaja en una rama"
-    Estas tareas tocan jobs, esquema y CI. No cambies `main`. Antes de probar cambios de esquema, ten claro cómo
-    volver atrás (`reset-pipeline` si está disponible, o recrear topics y reiniciar la cadena con `--reset-chain`).
+!!! warning "Trabaja con cuidado"
+    Estas tareas tocan jobs, esquema y pruebas. Antes de probar cambios de esquema, ten claro cómo
+    volver atrás (`reset-pipeline`: borra topics, checkpoints de Flink y la cadena de hashes; o, a mano, recrear topics y reiniciar la cadena con `--reset-chain`).
 
 ---
 
@@ -39,7 +39,7 @@ Requieren haber practicado los niveles [básico](06_retos_basicos.md) e [interme
 
 13. **Compactación.** ¿Con qué frecuencia compactarías NDJSON a Parquet y por qué? Compara un `cron` simple con un orquestador (Airflow, Dagster) en idempotencia, reintentos, dependencias y observabilidad.
 14. **Archivos pequeños.** ¿Qué problema generan miles de ficheros NDJSON de un minuto y cómo lo resuelve la capa batch? ¿Cuál es el tamaño de fichero objetivo en un datalake?
-15. **Modelo de amenazas.** Con las credenciales de demostración publicadas en git, ¿qué amenazas son reales en el Codespace y cuáles en un despliegue real? Ordena los riesgos por impacto y probabilidad.
+15. **Modelo de amenazas.** Con las credenciales de demostración incluidas en `.devcontainer/.env.example`, ¿qué amenazas son reales en el Codespace y cuáles en un despliegue real? Ordena los riesgos por impacto y probabilidad.
 16. **Observabilidad.** ¿Qué diferencia hay entre una alerta basada en síntomas (lag alto) y una basada en causas (CPU alta)? ¿Cuál preferirías para paginar a una persona?
 17. **Coste.** ¿Cómo estimarías el coste mensual de ejecutar este stack en un proveedor cloud y qué servicios gestionados sustituirían a cada contenedor?
 
@@ -55,7 +55,7 @@ Requieren haber practicado los niveles [básico](06_retos_basicos.md) e [interme
 - **Pasos:**
     1. Diseña un job (Table API o DataStream) que lea `sensors_clean` y calcule un *z-score* sobre una ventana deslizante por `device_id`.
     2. Publica el resultado en un topic nuevo (por ejemplo, `sensors_scored`) con `device_id`, `ts`, `temperature_c`, `score`.
-    3. Crea el topic, registra el job para que lo lance el script de inicio (`flink-restart`) y comprueba su estado (`flink-jobs`, `flink-status`).
+    3. Crea el topic, registra el job en `PL_JOBS` de `.devcontainer/pipeline_lib.sh` (así lo lanzan `init_pipeline.sh`, `flink-restart` y `reanudar`) y comprueba su estado (`flink-jobs`, `flink-status`).
     4. Documenta límites: arranque en frío, varianza cero (sensor congelado), mensajes tardíos.
 - **Lo has conseguido si…** el job funciona de forma continua, ves resultados en el topic, tolera varianza cero sin dividir por cero y puedes justificar el tamaño de ventana.
 
@@ -75,7 +75,7 @@ Requieren haber practicado los niveles [básico](06_retos_basicos.md) e [interme
 `dificultad: alta · tiempo: 5-6 h`
 
 - **Objetivo:** añadir un campo opcional sin romper el sistema.
-- **Pasos:** en una rama, (1) añade `humidity` al simulador, (2) decide si entra en el cálculo del hash y cómo mantienes la verificación de mensajes antiguos, (3) actualiza `validators.py`, el puente, los jobs de normalización y analítica, el sink (cold path y Parquet) y la visualización, (4) amplía los tests y comprueba con `verify` y `verify-db`.
+- **Pasos:** (1) añade `humidity` al simulador, (2) decide si entra en el cálculo del hash y cómo mantienes la verificación de mensajes antiguos, (3) actualiza `validators.py`, el puente, los jobs de normalización y analítica, el sink (cold path y Parquet) y la visualización, (4) amplía los tests y comprueba con `verify` y `verify-db`.
 - **Lo has conseguido si…** los mensajes antiguos y nuevos conviven, ves crecer `sensors_verified` y los tests cubren ambos formatos.
 
 ### Tarea A4. Detector de anomalías evaluado con ground truth
@@ -103,7 +103,7 @@ Requieren haber practicado los niveles [básico](06_retos_basicos.md) e [interme
 `dificultad: media-alta · tiempo: 3 h`
 
 - **Objetivo:** definir una alerta de síntoma sobre el pipeline.
-- **Pasos:** en tu rama, diseña una regla (por ejemplo, lag de consumidor sostenido más de 5 minutos, o ausencia de mensajes en `sensors_raw`). Escribe el YAML de reglas, la expresión PromQL y la referencia desde `.devcontainer/prometheus/prometheus.yml` (`rule_files`). Reinicia Prometheus (`dc restart prometheus`), provoca la condición apagando `bridge` o los jobs y comprueba que se dispara en la pestaña *Alerts*.
+- **Pasos:** diseña una regla (por ejemplo, lag de consumidor sostenido más de 5 minutos, o ausencia de mensajes en `sensors_raw`). Escribe el YAML de reglas, la expresión PromQL y la referencia desde `.devcontainer/prometheus/prometheus.yml` (`rule_files`). Reinicia Prometheus (`dc restart prometheus`), provoca la condición apagando `bridge` o los jobs y comprueba que se dispara en la pestaña *Alerts*.
 - **Lo has conseguido si…** la alerta aparece en *firing* cuando provocas el fallo y no salta en funcionamiento normal.
 
 ### Tarea A7. Análisis de recursos y coste en el Codespace
@@ -122,24 +122,24 @@ Requieren haber practicado los niveles [básico](06_retos_basicos.md) e [interme
 - **Pasos:** inventaría credenciales en `.devcontainer/.env.example` y los puertos expuestos (`dps`, pestaña **Ports**). Para cada servicio indica riesgo, mitigación inmediata y mitigación en producción (secretos gestionados, TLS, autenticación en MQTT y Redpanda, red interna, rotación). Comprueba qué puertos deberían quedar privados.
 - **Lo has conseguido si…** puedes explicar por qué priorizas unos riesgos sobre otros, sin exponer secretos reales.
 
-### Tarea A9. Documentar un módulo para la referencia de MkDocs
+### Tarea A9. Documentar un módulo y previsualizarlo con `docs`
 
 `dificultad: media · tiempo: 2 h`
 
 - **Objetivo:** mejorar la documentación generada desde el código.
-- **Pasos:** elige un módulo con docstrings incompletos (o el nuevo job de A1 o el validador de I8), documenta todas las funciones con estilo Google (`Args`, `Returns`, `Raises`, ejemplos) y comprueba que aparece en la [referencia del código](referencia/index.md) con `docs` (puerto 8001) o con `mkdocs build --strict`.
-- **Lo has conseguido si…** `mkdocs build --strict` no emite avisos y tus docstrings explican el "por qué", no solo el "qué".
+- **Pasos:** elige un módulo con docstrings incompletos (o el nuevo job de A1 o el validador de I8), documenta todas las funciones con estilo Google (`Args`, `Returns`, `Raises`, ejemplos) y comprueba que aparece en la [referencia del código](referencia/index.md) con el alias `docs` (puerto 8001); la vista previa recarga al guardar el fichero.
+- **Lo has conseguido si…** la página de referencia se ve completa en el navegador (puerto 8001) y tus docstrings explican el "por qué", no solo el "qué".
 
-### Tarea A10. Integración continua con pytest
+### Tarea A10. Batería de pruebas de invariantes con pytest
 
 `dificultad: media-alta · tiempo: 3 h`
 
-- **Objetivo:** que cada cambio ejecute las pruebas automáticamente.
-- **Pasos:** revisa `.github/workflows/docs.yml` como modelo y diseña un job de GitHub Actions que instale el entorno con `uv sync --frozen`, ejecute los tests que no necesitan servicios (`test_processing.py`, `test_simulator_realism.py`, `test_hash_chain_e2e.py`, `test_compaction.py` si procede) y falle si algún test falla. Valora caché de uv, matriz de versiones de Python y cobertura.
-- **Lo has conseguido si…** el flujo se ejecuta en verde en tu fork, es rápido y separa pruebas unitarias de pruebas que requieren el stack.
+- **Objetivo:** proteger el comportamiento clave del pipeline con pruebas automáticas que se ejecutan en tu terminal.
+- **Pasos:** crea en `tests/` un fichero nuevo (por ejemplo, `test_invariantes.py`) con pruebas que no necesiten servicios: (1) una cadena hash generada con `src/processing/hash_chain.py` verifica y deja de hacerlo si alteras un mensaje intermedio, (2) el simulador respeta rangos físicos plausibles de temperatura en una ejecución con semilla fija, (3) la misma semilla produce la misma secuencia. Usa `pytest.mark.parametrize` para varias semillas y ejecuta `python -m uv run pytest tests/test_invariantes.py -q`; después lanza toda la suite junto a los tests existentes.
+- **Lo has conseguido si…** las pruebas pasan en verde, fallan cuando rompes a propósito el código que protegen y distingues claramente las pruebas puras de las que requieren el stack (Kafka, InfluxDB, RustFS).
 
 ??? tip "Pista"
-    Los tests que necesitan Kafka, InfluxDB o RustFS corren contra el stack; distínguelos de los que son puros antes de decidir qué ejecutar en CI.
+    Mira `test_processing.py`, `test_simulator_realism.py` y `test_hash_chain_e2e.py` como modelo de estilo. Marca o separa por nombre las pruebas que dependen del stack para poder ejecutar solo las puras.
 
 ---
 
@@ -154,6 +154,6 @@ Tras este nivel deberías ser capaz de:
 - [ ] Escribir una regla de alerta en Prometheus y razonar su umbral y su `for:`.
 - [ ] Estimar recursos y volumen al escalar de 10 a 1.000 máquinas.
 - [ ] Priorizar riesgos de seguridad y operación sin exponer secretos.
-- [ ] Describir un flujo de CI que separe pruebas unitarias de las que necesitan el stack.
+- [ ] Escribir pruebas automáticas que verifiquen invariantes del simulador y de la cadena hash, y separar las que necesitan el stack.
 
 Si quieres repasar, vuelve a los niveles [básico](06_retos_basicos.md) e [intermedio](07_retos_intermedios.md).

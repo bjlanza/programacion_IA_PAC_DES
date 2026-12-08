@@ -67,6 +67,9 @@ Sistema de telemetría IoT con procesamiento en tiempo real para monitorización
                                       │
                                       ▼
                               [S3: RustFS]  :19000/:19001  bucket=datalake
+                                      │   alias `compact` (capa batch)
+                                      ▼
+                              s3://datalake/parquet/year=.../month=.../day=.../  (Parquet)
 ```
 
 ## Servicios Docker
@@ -119,8 +122,11 @@ Sistema de telemetría IoT con procesamiento en tiempo real para monitorización
 │   ├── Dockerfile                  # Imagen del workspace (Python, dependencias)
 │   ├── Dockerfile.jobmanager       # Imagen Flink con JARs Kafka/InfluxDB y PyFlink
 │   ├── devcontainer.json           # Configuración GitHub Codespaces
-│   ├── start.sh                    # postStartCommand: levanta Docker y espera healthy
-│   ├── init_pipeline.sh            # MANUAL: topics, bucket RustFS, jobs Flink, herramientas S3, aliases
+│   ├── .env.example                # Credenciales y configuración (fuente única); se copia a .env
+│   ├── init_env.sh                 # initializeCommand: crea/completa .devcontainer/.env desde .env.example
+│   ├── prometheus/prometheus.yml   # Configuración de scrape de Prometheus
+│   ├── start.sh                    # postStartCommand: levanta Docker y espera healthy (y lanza `reanudar` si procede)
+│   ├── init_pipeline.sh            # MANUAL, 1ª vez: topics, bucket RustFS, jobs Flink, herramientas S3, aliases
 │   ├── resume_pipeline.sh          # `reanudar`: reanuda jobs (desde checkpoint) y procesos sin borrar datos
 │   ├── estado_pipeline.sh          # `estado`: panel de estado del pipeline
 │   ├── pipeline_lib.sh             # Funciones compartidas (jobs, checkpoints, procesos, .state/)
@@ -136,7 +142,8 @@ Sistema de telemetría IoT con procesamiento en tiempo real para monitorización
 │   │   ├── transformations.py          # UDF to_celsius (F/K → °C)
 │   │   └── validators.py               # Validación de schema de mensajes
 │   ├── 03_storage/
-│   │   └── kafka_to_rustfs.py           # Cold path: sensors_clean → RustFS NDJSON (60s ventana)
+│   │   ├── kafka_to_rustfs.py           # Cold path: sensors_clean → RustFS NDJSON (60s ventana)
+│   │   └── compact_to_parquet.py        # Capa batch: NDJSON → Parquet (alias `compact`)
 │   ├── api/
 │   │   ├── main.py                     # Hito 4: FastAPI REST (/machines, /alerts, /stats)
 │   │   └── anomaly_model.py            # IsolationForest: train + predict
@@ -168,19 +175,30 @@ Sistema de telemetría IoT con procesamiento en tiempo real para monitorización
 │           └── dashboards/
 │               ├── provider.yml
 │               ├── telemetria.json     # Dashboard Telemetría IoT (InfluxDB: temperatura, alertas, throughput)
-│               └── redpanda.json       # Dashboard Redpanda/Kafka (brokers, salud, mensajes por topic)
+│               ├── redpanda.json       # Dashboard Redpanda/Kafka (brokers, salud, mensajes por topic)
+│               └── salud_pipeline.json # Dashboard "Salud del pipeline" (Prometheus)
 │
 ├── tests/
 │   ├── test_connectivity.sh            # Smoke test: ¿responden todos los servicios?
 │   ├── test_flow.py                    # Test E2E: publica mensaje y verifica en cada capa
 │   ├── test_processing.py              # Tests unitarios (pytest): transformations, validators, hash_chain
+│   ├── test_simulator_realism.py       # Tests del simulador realista (perfiles, AR(1), estados, --seed)
+│   ├── test_compaction.py              # Tests de compact_to_parquet.py
+│   ├── test_hash_chain_e2e.py          # Tests de la cadena de hashes de extremo a extremo
 │   ├── test_databases.py               # Verifica InfluxDB, RustFS y DuckDB query
 │   ├── verify_pipeline.sh              # Diagnóstico completo del pipeline en ejecución
 │   ├── check_grafana_endpoints.py      # Endpoints/campos que usan los dashboards de Grafana y si responden
 │   ├── check_grafana_panels.py         # Ejecuta cada panel de Grafana por /api/ds/query y muestra su error real
 │   └── list_datalake.py                # Lista el bucket S3 (objetos, tamaños, particiones) sin consola web
 │
+├── .state/                             # (ignorada por git) estado local: sim_chain_state.json, procesos, reanudar.log
+│
+├── .github/workflows/docs.yml          # Valida la documentación y la publica en GitHub Pages (solo main)
+├── mkdocs.yml                          # Configuración de la documentación web (MkDocs Material)
+├── pyproject.toml / uv.lock            # Dependencias (uv): grupos dev y docs
+│
 └── docs/
+    ├── index.md                        # Portada de la documentación web
     ├── 00_smoke_test_checklist.md      # Checklist de validación paso a paso
     ├── 01_practica.md                  # Guía de la práctica PAC DES
     ├── 02_ficha_tecnica.md             # Ficha técnica del proyecto
@@ -190,7 +208,9 @@ Sistema de telemetría IoT con procesamiento en tiempo real para monitorización
     ├── 06_retos_basicos.md             # Tareas y preguntas básicas
     ├── 07_retos_intermedios.md         # Tareas y preguntas intermedias
     ├── 08_retos_avanzados.md           # Tareas y preguntas avanzadas
-    └── 05_grafana_endpoints.md         # Endpoints Redpanda/Flink/FastAPI para Grafana
+    ├── 05_grafana_endpoints.md         # Endpoints Redpanda/Flink/FastAPI para Grafana
+    ├── publicacion.md                  # Cómo se publica esta documentación (GitHub Pages, alias docs)
+    └── referencia/                     # Referencia del código (generada desde los docstrings)
 ```
 
 ## Inicio rápido
@@ -223,14 +243,14 @@ Una vez que `start.sh` finalice, ejecuta en el terminal:
 source .devcontainer/init_pipeline.sh
 ```
 
-Esto:
+Esto (la **primera vez**; si el pipeline ya estaba inicializado ofrece reanudar, ver más abajo):
 - Crea los **topics Kafka** (`sensors_raw`, `sensors_clean`, `sensors_verified`, `sensors_invalid`)
 - Crea el **bucket RustFS** `datalake`
 - Lanza los **3 jobs Flink** (normalización, analytics, hash verifier)
 - Arranca el **rustfs-writer** (cold path Python)
 - Prepara las **herramientas S3** opcionales: AWS CLI con la función `s3` y el cliente web en el puerto 19002
   (si alguna falla, solo avisa)
-- Añade **aliases de desarrollo** al shell (`sim`, `bridge`, `api`, `ui`, `docs`, `nb`, `flink-list`, `dps`, `dc`, ...)
+- Añade **aliases de desarrollo** al shell (tabla completa en [Aliases disponibles](#aliases-disponibles); `aliases` los lista en la terminal)
 
 > Lánzalo con `source` (no con `bash`) para que los aliases funcionen ya en esa terminal.
 > Si lo lanzaste con `bash`, ejecuta `source ~/.bashrc` o abre una terminal nueva.
@@ -240,7 +260,8 @@ Esto:
 > **Importante:** la primera ejecución de `init_pipeline.sh` **purga y recrea los topics** (se pierden
 > los mensajes y se reinicia la hash-chain). Si el pipeline ya estaba inicializado, el script te
 > pregunta: Enter reanuda sin borrar nada y solo `reset` (más confirmar con `SI`) empieza de cero.
-> Para volver a trabajar tras parar el Codespace usa `reanudar` (ver más abajo).
+> El camino destructivo explícito es `reset-pipeline`. Para volver a trabajar tras parar el
+> Codespace usa `reanudar` (ver más abajo).
 >
 > `init_pipeline.sh` ya arranca el `rustfs-writer` automáticamente y espera
 > a que los 3 jobs Flink estén `RUNNING`. **No arranques `sim` hasta que el script confirme
@@ -257,6 +278,9 @@ bridge
 sim
 # equivale a: python src/01_ingestion/sensor_simulator.py --machines 5 --fault-rate 0.1
 # opciones útiles: --seed N (repetible), --anomaly-rate R (episodios de anomalía para la pestaña IA)
+# Modelo realista: periodo/fase propios por máquina, unidad fija por máquina (001 C, 002 F, 003 K,
+# 004 C, 005 F), ruido AR(1), deriva lenta, estados (producción/parada/arranque) y episodios de anomalía.
+# La cadena de hashes persiste en .state/sim_chain_state.json (env SIM_CHAIN_STATE).
 
 # Terminal 3 — FastAPI REST + modelo IA
 api
@@ -293,6 +317,69 @@ offsets de Kafka) en el volumen `flink-checkpoints`, y la cadena de hashes del s
 
 Si el pipeline ya estaba inicializado, `postStartCommand` ejecuta `reanudar` solo al arrancar el
 Codespace (log en `.state/reanudar.log`); comprueba con `estado` y después lanza `sim`.
+
+### Aliases disponibles
+
+`init_pipeline.sh` los escribe en `~/.bashrc`; `aliases` los muestra en la terminal.
+
+**Pipeline**
+
+| Alias | Qué hace |
+|---|---|
+| `sim` | Simulador de sensores (`--machines 5 --fault-rate 0.1`; admite `--seed`, `--anomaly-rate`, `--reset-chain`) |
+| `bridge` | Puente MQTT → Redpanda (no se duplica si ya corre en background) |
+| `mqtt-sub` | Suscribe a `sensors/telemetry` (necesita `mosquitto_sub`; si falta, `mqtt-install`) |
+| `mqtt-install` | Instala `mosquitto-clients` con `apt-get` (para usar `mqtt-sub`) |
+| `procesos-parar` | Detiene procesos en background registrados en `.state/procesos` (`procesos-parar bridge` o `todos`) |
+
+**Flink**
+
+| Alias | Qué hace |
+|---|---|
+| `flink-jobs` | Jobs activos con nombre y estado |
+| `flink-list` | Lista de jobs (JSON crudo) |
+| `flink-status` | Resumen de jobs y TaskManagers (slots libres) |
+| `flink-logs` | Últimas 20 líneas del log de cada job (dentro del jobmanager) |
+| `flink-run` | `flink run` dentro del jobmanager |
+| `flink-restart` | Cancela y relanza los 3 jobs **restaurando su último checkpoint** |
+| `tm-health` | Reinicios, OOM y consumo del TaskManager |
+
+**Almacenamiento**
+
+| Alias | Qué hace |
+|---|---|
+| `rustfs-writer` | Cold path `kafka_to_rustfs.py` (en background: `rustfs-writer &`) |
+| `rustfs-status` / `rustfs-log` | Comprueba si corre el writer y sus últimas líneas / sigue su log |
+| `compact` | Capa batch: NDJSON → Parquet en `s3://datalake/parquet/` (`--day YYYY-MM-DD`, `--dry-run`) |
+| `s3` | AWS CLI contra RustFS (`s3 ls s3://datalake/ --recursive`); lo define `setup_s3_cli.sh` |
+| `s3web` | Cliente web S3 en :19002 (`s3web start\|stop\|status`) |
+
+**Web**
+
+| Alias | Qué hace |
+|---|---|
+| `api` | FastAPI en :8000 |
+| `ui` | Dashboard Streamlit en :8501 |
+| `docs` | Documentación web (MkDocs) en :8001 |
+| `nb` | JupyterLab en :8888 |
+
+**Diagnóstico**
+
+| Alias | Qué hace |
+|---|---|
+| `dps` / `dc` | Estado de los contenedores / `docker compose` del proyecto del Codespace |
+| `resources` | CPU, RAM, disco y consumo de cada contenedor |
+| `prom-targets` | Estado (up/down) de los targets de Prometheus |
+| `verify` / `verify-db` | `tests/verify_pipeline.sh` / `tests/test_databases.py` |
+| `aliases` | Muestra la ayuda de aliases |
+
+**Reanudación**
+
+| Alias | Qué hace |
+|---|---|
+| `reanudar` / `resume` | Relanza jobs (desde checkpoint) y procesos sin borrar datos |
+| `estado` | Panel de estado de todo el pipeline |
+| `reset-pipeline` | Destructivo: topics + checkpoints + cadena; pide `SI` |
 
 > **Duplicados:** los sinks Kafka de Flink son *at-least-once*. Al restaurar, los mensajes posteriores
 > al último checkpoint se reprocesan y pueden aparecer repetidos en `sensors_clean`/`sensors_verified`.
@@ -505,31 +592,28 @@ pgrep -fa kafka_to_rustfs
 
 ### `sensors_verified` tiene 0 mensajes (todo va al DLQ)
 
-**Causa:** el simulador arrancó antes que el hash verifier, o el Codespace fue reiniciado
-(los topics conservan mensajes de la sesión anterior y la cadena hash se rompe).
+**Causa:** el simulador arrancó antes que el hash verifier, o los topics/estado de Flink se purgaron sin
+reiniciar la cadena del simulador (`.state/sim_chain_state.json`). Tras parar/reanudar el Codespace esto ya
+no debería pasar si usas `reanudar` (restaura los jobs desde su checkpoint y decide qué hacer con la cadena).
 Si `sensors_verified` se queda **congelado** mientras `sensors_raw` crece, el simulador es anterior
 a la corrección del fallo `broken_chain` (`git pull` y reinicia `sim`).
 
-**Solución — purgar topics y reiniciar en orden correcto:**
+**Solución:** parar el simulador, reiniciar de cero con `reset-pipeline` y arrancar en orden.
+`reset-pipeline` borra los topics, los checkpoints de Flink y la cadena de hashes
+(`.state/sim_chain_state.json`), y relanza los 3 jobs; no hace falta purgar a mano ni usar
+`flink-restart` (que restauraría checkpoints de topics ya purgados).
 
 ```bash
 # 1. Para el simulador
 pkill -f simulator.py
 
-# 2. Purga topics (borra mensajes viejos)
-RP="$(docker ps -qf 'label=com.docker.compose.service=redpanda')"
-for T in sensors_raw sensors_clean sensors_verified sensors_invalid; do
-  docker exec "$RP" rpk topic delete "$T" 2>/dev/null
-  docker exec "$RP" rpk topic create "$T" -p 1 -r 1
-done
+# 2. Reinicia de cero (pide escribir SI; --yes lo salta)
+reset-pipeline
 
-# 3. Reinicia jobs Flink (cancela existentes y relanza)
-flink-restart
-
-# 4. Espera ~15s a que los jobs estén RUNNING
+# 3. Espera a que los 3 jobs estén RUNNING
 flink-jobs
 
-# 5. Arranca bridge y luego sim
+# 4. Arranca bridge y luego sim
 bridge &
 sleep 3
 sim &
@@ -592,6 +676,7 @@ c.close()
 | Script                  | Entrada       | Salida                      | Descripción                                 |
 |-------------------------|---------------|-----------------------------|---------------------------------------------|
 | kafka_to_rustfs.py       | sensors_clean | RustFS datalake/clean/       | NDJSON particionado Hive, ventana 60s       |
+| compact_to_parquet.py    | datalake/clean/ (NDJSON) | RustFS datalake/parquet/ | Capa batch (alias `compact`): Parquet por día, idempotente |
 
 ## Variables de entorno principales
 
@@ -605,12 +690,13 @@ Todas las credenciales y la configuración del stack viven en **un único ficher
 demostración de un entorno local de prácticas). `docker-compose.yml` y `devcontainer.json` no
 contienen ninguna contraseña ni token: usan `${VARIABLE}` y `env_file`.
 
-- Al abrir el Codespace, `initializeCommand` copia `.env.example` a `.devcontainer/.env` si no existe
-  (git lo ignora). No hay que hacer nada a mano.
+- Al abrir el Codespace, `initializeCommand` ejecuta `.devcontainer/init_env.sh`, que copia `.env.example`
+  a `.devcontainer/.env` si no existe (git lo ignora) y, si ya existe, solo le **añade** las variables
+  nuevas que falten sin tocar tus valores. No hay que hacer nada a mano (a mano: `sh .devcontainer/init_env.sh`).
 - Para usar otras credenciales: edita `.devcontainer/.env` y ejecuta **Dev Containers: Rebuild Container**.
   InfluxDB y Grafana guardan usuario, contraseña y token en su volumen la primera vez que arrancan; para
   que el cambio se aplique borra los volúmenes (`dc down -v`) o cámbialo desde su interfaz.
-- Fuera de Docker (en tu máquina) copia el fichero tú mismo: `cp .devcontainer/.env.example .devcontainer/.env`.
+- Fuera de Docker (en tu máquina) ejecuta `sh .devcontainer/init_env.sh` o copia el fichero: `cp .devcontainer/.env.example .devcontainer/.env`.
 - Los valores por defecto que siguen apareciendo en el código Python y en los ejemplos de la documentación
   coinciden con los del `.env.example`, y solo sirven de respaldo si la variable no está definida.
 

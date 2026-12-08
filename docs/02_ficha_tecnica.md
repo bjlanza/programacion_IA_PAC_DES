@@ -4,7 +4,7 @@
 
 | Capa          | Servicio            | Tecnología              | Puerto Externo | Puerto Interno | Descripción                                                   |
 |---------------|---------------------|-------------------------|:--------------:|:--------------:|---------------------------------------------------------------|
-| Generación    | `sensor_simulator`  | Python + Paho-MQTT      | N/A            | N/A            | Emula 5 máquinas enviando temperatura en C, F y K con fallos simulados y hash-chain SHA256. |
+| Generación    | `sensor_simulator`  | Python + Paho-MQTT      | N/A            | N/A            | Emula 5 máquinas con perfil propio (periodo y fase distintos, unidad fija: 001 C, 002 F, 003 K, 004 C, 005 F), ruido AR(1), deriva lenta, estados (producción/parada/arranque) y episodios de anomalía (`--anomaly-rate`, `--seed` para repetir). Añade fallos de mensaje simulados y hash-chain SHA256 (estado de la cadena en `.state/sim_chain_state.json`). |
 | Ingesta       | `mosquitto`         | MQTT Broker v2          | **11883**      | 1883           | Punto de entrada de telemetría industrial. Topic: `sensors/telemetry`. |
 | Ingesta       | `mqtt_bridge`       | Python + Confluent-Kafka| N/A            | N/A            | Valida JSON, filtra esquema y publica en Redpanda. Clave Kafka = `device_id`. |
 | Streaming     | `redpanda`          | Kafka API compatible    | **19092**      | 9092           | Motor de streaming de baja latencia. Topics: `sensors_raw`, `sensors_clean`, `sensors_verified`, `sensors_invalid`. |
@@ -15,6 +15,7 @@
 | Proceso       | `flink_normalization_job` | PyFlink Table API  | N/A            | N/A            | **Hito 2**: Normaliza temperatura a °C (UDF to_celsius). sensors_raw → sensors_clean / sensors_invalid. |
 | Proceso       | `flink_analytics_job`     | PyFlink Table API  | N/A            | N/A            | **Hito 3**: Tumble Window 1 min. AVG/MAX + alertas > 80°C → InfluxDB. |
 | Proceso       | `kafka_to_rustfs`    | Python + confluent-kafka| N/A            | N/A            | **A2**: Cold path Lambda. sensors_clean → RustFS NDJSON particionado por año/mes/día/hora. Arranca como proceso Python (no Flink). |
+| Proceso       | `compact_to_parquet` | Python + DuckDB (alias `compact`) | N/A | N/A         | **Capa batch**: compacta el NDJSON de `datalake/clean/` en Parquet (zstd) particionado por día en `datalake/parquet/`. Idempotente; se lanza a mano. |
 | Storage       | `influxdb`          | InfluxDB 2.x            | **18086**      | 8086           | Series temporales. Measurement `machine_stats` (Hot Path).    |
 | Storage       | `rustfs`            | RustFS 1.0.6 (S3)       | **19000**      | 9000           | API S3. Bucket `datalake/clean/` con archivos NDJSON (Cold Path). |
 | Storage       | `rustfs`            | Consola web RustFS      | **19001**      | 9001           | Consola del mismo contenedor. En Codespaces el login puede fallar (SignatureDoesNotMatch tras el proxy). |
@@ -25,6 +26,7 @@
 | Visualización | `grafana`           | Grafana 12.x            | **13000**      | 3000           | Dashboards provisioned: Telemetría IoT (InfluxDB/Flux) + Redpanda / Kafka (Infinity: Admin API y API de Redpanda Console). |
 | Métricas      | `prometheus`        | Prometheus v3.16        | **19090**      | 9090           | Métricas de la infraestructura (retención 6 h / 512 MB, límite 300 MB de RAM). Recoge cada 15 s: Redpanda (`redpanda:9644/public_metrics`), Flink (reporter Prometheus, `jobmanager:9249` y `taskmanager:9249`), InfluxDB (`/metrics`), Grafana (`/metrics`) y FastAPI (`workspace:8000/metrics`, solo con la API arrancada). Dashboard de Grafana "Salud del pipeline". Configuración: `.devcontainer/prometheus/prometheus.yml`. |
 | IDE           | `jupyterlab`        | Jupyter                 | **8888**      | 8888           | Notebooks para exploración de datos y prototipado de IA.      |
+| Documentación | `mkdocs` (alias `docs`) | MkDocs Material     | **8001**       | 8001           | Esta documentación en local con recarga automática (`mkdocs serve -a 0.0.0.0:8001`). **No es un contenedor**: es un proceso del workspace que se lanza con el alias `docs`, igual que `api`, `ui` y `nb`. |
 
 ---
 
@@ -50,7 +52,7 @@
 | Stream Engine    | Apache Flink (PyFlink)        | 1.18.1      | Normalización (UDF), ventanas, alertas. 3 jobs Python.|
 | Broker Kafka     | Redpanda                      | v25.3.x     | Sustituto de Kafka, compatible con API                |
 | Time Series DB   | InfluxDB                      | 2.x         | Almacenamiento de métricas en tiempo real (hot path)  |
-| Object Storage   | RustFS                         | latest      | Histórico en NDJSON via S3 API (cold path)            |
+| Object Storage   | RustFS                         | latest      | Histórico en NDJSON via S3 API (cold path) y Parquet (capa batch) |
 | OLAP Engine      | DuckDB                        | latest      | Análisis batch sobre NDJSON desde RustFS con `httpfs`  |
 | Web Framework    | FastAPI + Uvicorn             | latest      | API REST de servicio de datos                         |
 | Dashboard        | Streamlit                     | latest      | Interfaz de usuario interactiva (9 pestañas)          |
@@ -78,7 +80,7 @@
 | MQTT      | —       | —               | anónimo (sin auth)     |
 
 Son credenciales de demostración de un stack local de prácticas. La fuente única es
-`.devcontainer/.env.example` (se copia a `.devcontainer/.env`, ignorado por git, al abrir el Codespace);
+`.devcontainer/.env.example`. Al abrir el Codespace, `initializeCommand` ejecuta `.devcontainer/init_env.sh`, que copia ese fichero a `.devcontainer/.env` (ignorado por git) y, si ya existe, solo le añade las variables nuevas que falten sin tocar tus valores;
 `docker-compose.yml` y `devcontainer.json` no contienen ningún secreto (ver README, "Credenciales y fichero `.devcontainer/.env`").
 
 ### Qué no recoge Prometheus (y por qué)
@@ -142,7 +144,7 @@ Configuración relevante en este proyecto:
 
 ### Apache Flink 1.18.1 (PyFlink)
 
-Motor de procesamiento de streams distribuido. Flink procesa eventos uno a uno (o por micro-lotes) con garantías de exactamente-una-vez y estado persistente (checkpoints). En este proyecto se usan tres jobs Python:
+Motor de procesamiento de streams distribuido. Flink procesa eventos uno a uno (o por micro-lotes) con garantías de exactamente-una-vez y estado persistente (checkpoints). En este proyecto se usan tres jobs Python, lanzados con *checkpoints* cada 30 s (`state.checkpoints.dir` en el volumen `flink-checkpoints`, 2 retenidos) para poder reanudarlos tras parar el Codespace:
 
 **PyFlink Table API** (`flink_normalization_job.py`, `flink_analytics_job.py`):
 La Table API expone una capa SQL sobre streams, permitiendo escribir transformaciones declarativas. Las UDFs (User-Defined Functions) extienden este SQL con lógica Python personalizada. `to_celsius` es un `ScalarFunction` registrado temporalmente (`create_temporary_function`) que convierte F y K a C.
@@ -353,7 +355,8 @@ Healthchecks: cada servicio crítico tiene un `healthcheck` configurado. Docker 
 
 GitHub Codespaces proporciona una máquina virtual en la nube (2 cores / 8 GB RAM en plan gratuito) con VS Code en el navegador. El entorno se define completamente en `.devcontainer/devcontainer.json`:
 
-- `"postStartCommand": "bash .devcontainer/start.sh"` — levanta todos los contenedores Docker automáticamente al abrir el Codespace.
+- `"initializeCommand": "sh .devcontainer/init_env.sh"` — crea o completa `.devcontainer/.env` antes de arrancar los contenedores.
+- `"postStartCommand"` — ejecuta `.devcontainer/start.sh` (levanta todos los contenedores Docker) y, si el pipeline ya estaba inicializado (`.state/pipeline_inicializado`), lanza `resume_pipeline.sh` en segundo plano (log en `.state/reanudar.log`).
 - `"forwardPorts"`: declara explícitamente qué puertos exponer, con visibilidad pública o privada.
 - `"features"`: instala herramientas adicionales (Docker-in-Docker) sin modificar la imagen base.
 
@@ -393,7 +396,9 @@ Si cualquier mensaje intermedio se modifica, su hash recalculado difiere del que
 
 **Flink y Python**: El contenedor `flink:1.18.1-java17` necesita Python 3 y el JAR Kafka SQL Connector para ejecutar jobs PyFlink. `Dockerfile.jobmanager` pre-instala ambos, además de extraer `pyflink.zip` para que los UDFs Python puedan ejecutarse desde el TaskManager.
 
-**Cold path (Python)**: `kafka_to_rustfs.py` se ejecuta como proceso Python independiente (no Flink). Arranca automáticamente con `init_pipeline.sh`. Escribe un archivo NDJSON cada 60 segundos en `s3://datalake/clean/year=.../month=.../day=.../hour=.../`.
+**Cold path (Python)**: `kafka_to_rustfs.py` se ejecuta como proceso Python independiente (no Flink). Arranca automáticamente con `init_pipeline.sh`. Escribe un archivo NDJSON cada 60 segundos en `s3://datalake/clean/year=.../month=.../day=.../hour=.../`. La **capa batch** (`compact`, `compact_to_parquet.py`) reescribe esos NDJSON como Parquet por día en `s3://datalake/parquet/year=.../month=.../day=.../`.
+
+**Inicialización, parada y reanudación**: `source .devcontainer/init_pipeline.sh` es la inicialización de la *primera vez* (recrea topics, crea el bucket, lanza los 3 jobs Flink con checkpoints cada 30 s y `rustfs-writer`, y marca `.state/pipeline_inicializado`). Si el pipeline ya estaba inicializado no purga nada por sorpresa: ofrece reanudar. Al parar y reanudar el Codespace los contenedores y los volúmenes (incluido `flink-checkpoints`) persisten, pero los procesos Python mueren; `reanudar` (`resume_pipeline.sh`, lo lanza solo `postStartCommand`) relanza cada job desde su último checkpoint (offsets Kafka + estado del hash verifier) y los procesos registrados en `.state/procesos` (`bridge`, `rustfs-writer`) sin borrar datos. `estado` (`estado_pipeline.sh`) muestra el panel de estado y `reset-pipeline` es el único camino destructivo (topics, checkpoints y cadena; pide escribir `SI`). `.state/` (ignorada por git) guarda además la cadena de hashes del simulador (`sim_chain_state.json`, variable `SIM_CHAIN_STATE`). Los sinks Kafka de Flink son *at-least-once*: tras restaurar pueden verse mensajes duplicados.
 
 **Grafana dashboards**: Provisioned automáticamente desde `config/grafana/provisioning/`. Las queries Flux usan rangos literales (`-3h`) en lugar de variables de Grafana (`v.timeRangeStart`) que no se inyectan en dashboards provisioned.
 
@@ -404,5 +409,5 @@ Si cualquier mensaje intermedio se modifica, su hash recalculado difiere del que
 | ID | Nombre                     | Archivos clave                                               | Descripción técnica                                                                                  |
 |----|----------------------------|--------------------------------------------------------------|------------------------------------------------------------------------------------------------------|
 | A1 | Hash-Chain SHA256          | `sensor_simulator.py`, `flink_hash_verifier_job.py`, `src/processing/hash_chain.py` | El simulador encadena mensajes con SHA256 (prev_hash→hash). Flink verifica la cadena con `ValueState` keyed por device_id. Mensajes íntegros → `sensors_verified`, tampered → `sensors_invalid`. |
-| A2 | Lambda Architecture JSON   | `src/03_storage/kafka_to_rustfs.py`, `src/05_ui/views/lambda_query.py` | Cold path: proceso Python consume `sensors_clean` y escribe NDJSON con particionado Hive en RustFS. DuckDB en Streamlit consulta ambos paths con `UNION ALL`. Ventana de escritura: 60 segundos. |
+| A2 | Lambda Architecture JSON   | `src/03_storage/kafka_to_rustfs.py`, `src/05_ui/views/lambda_query.py` | Cold path: proceso Python consume `sensors_clean` y escribe NDJSON con particionado Hive en RustFS. DuckDB en Streamlit consulta ambos paths con `UNION ALL`. Ventana de escritura: 60 segundos. La capa batch `compact_to_parquet.py` (alias `compact`) convierte el NDJSON en Parquet por día. |
 | A3 | IsolationForest ML         | `src/api/main.py` (FastAPI), `src/05_ui/views/ai_anomalies.py` | Singleton `AnomalyDetector` con `IsolationForest(contamination=0.1)`. Entrena con histórico de InfluxDB. Devuelve `is_anomaly`, `failure_prob ∈ [0,1]`, `interpretation`. Pickle persistence en `/tmp/`. |

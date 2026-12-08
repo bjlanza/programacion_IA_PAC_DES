@@ -14,8 +14,10 @@ de los datos. Proyecto docente del *Curso de Especialización en Inteligencia Ar
 - [Guía de depuración](03_debug_guide.md) y [Smoke test](00_smoke_test_checklist.md).
 - [Teoría](04_preguntas_teoria.md) y [Ejercicios prácticos](05_ejercicios_practicos.md).
 - Retos adicionales: [básicos](06_retos_basicos.md), [intermedios](07_retos_intermedios.md) y [avanzados](08_retos_avanzados.md).
+- [Endpoints para Grafana](05_grafana_endpoints.md): qué consultan los dashboards.
 - [Notebooks](notebooks/01_exploracion_datos.ipynb) de análisis.
 - [Referencia del código](referencia/index.md), generada desde los docstrings.
+- [Cómo se publica esta documentación](publicacion.md): GitHub Pages y alias `docs`.
 - [Repositorio en GitHub](https://github.com/bjlanza/programacion_IA_PAC_DES).
 
 ## Arquitectura del pipeline
@@ -83,12 +85,16 @@ de los datos. Proyecto docente del *Curso de Especialización en Inteligencia Ar
                                       │
                                       ▼
                               [S3: RustFS]  :19000/:19001  bucket=datalake
+                                      │   alias `compact` (capa batch)
+                                      ▼
+                              s3://datalake/parquet/year=.../month=.../day=.../  (Parquet)
 ```
 
 ## Abrir el Codespace
 
 1. En el repositorio de GitHub (botón de arriba a la derecha) pulsa **Code → Codespaces → Create codespace**.
-2. Espera a que arranque la infraestructura (Docker Compose) y ejecuta `source .devcontainer/init_pipeline.sh` una vez.
+2. Espera a que arranque la infraestructura (Docker Compose) y ejecuta `source .devcontainer/init_pipeline.sh` la primera vez.
+   Si paras y reanudas el Codespace, el pipeline se reanuda solo (comprueba con `estado`; si hace falta, `reanudar`).
 3. Lanza las webs con los alias `api`, `ui`, `nb` y `docs` (esta documentación, en local en el puerto 8001).
 
 !!! tip "Puertos y servicios"

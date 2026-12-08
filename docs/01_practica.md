@@ -12,7 +12,7 @@
 ┌─────────────────────────────────────────────────────────────────────┐
 │  GENERACIÓN                                                          │
 │  sensor_simulator.py                                                 │
-│  · 5 máquinas | C/F/K aleatorio | fallos 5% | hash-chaining SHA256  │
+│  · 5 máquinas | unidad fija C/F/K | AR(1)+episodios | hash-chain     │
 └──────────────────────────┬──────────────────────────────────────────┘
                            │ MQTT QoS 1  topic: sensors/telemetry
                            ▼
@@ -98,7 +98,10 @@ source .devcontainer/init_pipeline.sh
 ```
 
 > Esto es solo la **primera vez**. Si paras y reanudas el Codespace no hace falta repetirlo: el pipeline
-> se reanuda solo (o lanza `reanudar`; `estado` muestra cómo va). `reset-pipeline` empieza de cero.
+> se reanuda solo (o lanza `reanudar`; `estado` muestra cómo va). Si vuelves a ejecutar `init_pipeline.sh`
+> con el pipeline ya inicializado **no purga nada**: te ofrece reanudar (Enter) o empezar de cero. El camino
+> destructivo explícito es `reset-pipeline` (borra topics, checkpoints de Flink y la cadena de hashes; pide
+> escribir `SI`).
 
 Para verificar que todo está healthy:
 
@@ -158,7 +161,8 @@ except Exception:
 
 ### Paso 4 — Lanzar los jobs Flink
 
-Lanzados automáticamente por `init_pipeline.sh`. Para lanzar manualmente o relanzar:
+Lanzados automáticamente por `init_pipeline.sh` (con checkpoints cada 30 s). Para relanzarlos **restaurando su
+último checkpoint** usa `flink-restart` (o `reanudar`); si quieres lanzarlos a mano, sin checkpoint:
 
 ```bash
 JM=$(docker ps -qf "label=com.docker.compose.service=jobmanager")
@@ -283,6 +287,10 @@ Navega por las pestañas en orden:
 7. **🔐 Hash Chain** → mensajes verificados y DLQ
 8. **🔬 Modelos Avanzados** → Prophet, RandomForest, CUSUM, K-Means
 9. **❓ Ayuda** → arquitectura, endpoints, comandos de arranque
+
+Otras interfaces útiles (pestaña **Ports**): **Grafana** (13000, dashboards *Telemetría IoT*, *Redpanda / Kafka* y
+*Salud del pipeline*), **Prometheus** (19090, `/targets`; en terminal `prom-targets`) y esta **documentación** en
+local (8001, alias `docs`). Con `estado` ves de un vistazo contenedores, jobs, checkpoints y procesos.
 
 ---
 

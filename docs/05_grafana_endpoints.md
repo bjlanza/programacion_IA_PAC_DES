@@ -12,6 +12,7 @@ En este proyecto lo usamos para los servicios que no tienen datasource nativo:
 | Redpanda   | Infinity        | No hay datasource Kafka/Redpanda en Grafana  |
 | Flink      | Infinity        | No hay datasource Flink en Grafana           |
 | FastAPI    | Infinity        | API REST propia, se consulta como JSON       |
+| Prometheus | Prometheus nativo | Métricas de infraestructura (`http://prometheus:9090`); dashboard *Salud del pipeline* (uid `ilerna-salud-pipeline`) |
 
 ---
 
@@ -107,6 +108,15 @@ Para ver el JSON actual de un dashboard desde la API de Grafana:
 ```
 http://localhost:13000/api/dashboards/uid/ilerna-redpanda
 ```
+
+### Prometheus — API HTTP (puerto 9090 interno, 19090 en el host)
+
+| Endpoint | Descripción |
+|---|---|
+| `http://prometheus:9090/api/v1/targets` | Estado de los *targets* (`up`/`down`); es lo que muestra el alias `prom-targets` |
+| `http://prometheus:9090/api/v1/query?query=up` | Consulta instantánea PromQL |
+
+El datasource `Prometheus` está provisionado en Grafana; la UI propia de Prometheus está en `http://localhost:19090` (`/targets`).
 
 ### Otros endpoints de la API de Grafana
 
