@@ -3,7 +3,8 @@
 Vista del dashboard Streamlit (src/05_ui/app.py), bajo demanda. Es cliente de la
 API (src/api/main.py, ``FASTAPI_URL``): consulta ``GET /model/status``, entrena con
 ``POST /model/train``, predice una temperatura con
-``GET /machines/{device_id}/predict`` y analiza en lote el histórico reciente.
+``GET /machines/{device_id}/predict`` y analiza en lote el histórico reciente con
+una única llamada a ``POST /model/predict_batch``.
 
 Datos: ``datasources.query_history`` (InfluxDB) para el análisis en lote.
 Variables de entorno (vía settings.py): FASTAPI_URL, ALERT_THRESHOLD.
@@ -24,9 +25,8 @@ from datasources import (
 )
 
 
-# Máximo de lecturas enviadas a FastAPI en "Analizar todas" (1 llamada HTTP por lectura)
-MAX_FILAS_ANALISIS = 300
-"""Máximo de lecturas enviadas a FastAPI en "Analizar todas" (una llamada HTTP por lectura)."""
+MAX_FILAS_ANALISIS = 1000
+"""Máximo de lecturas enviadas a FastAPI en "Analizar todas" (límite de ``POST /model/predict_batch``)."""
 
 
 def render() -> None:
@@ -36,7 +36,9 @@ def render() -> None:
     **Edge vs Cloud Intelligence:**
     - **Flink** (Edge): regla fija `avg_temp > 80°C` — determinista, sin modelo.
     - **FastAPI + IsolationForest** (Cloud): aprende el patrón normal de cada máquina
-      y detecta anomalías estadísticas, aunque no superen el umbral fijo.
+      (un modelo propio por máquina con datos suficientes, y un modelo global de
+      respaldo para el resto) y detecta anomalías estadísticas, aunque no superen
+      el umbral fijo.
 
     *IsolationForest* (scikit-learn): algoritmo no supervisado que "aísla" puntos
     atípicos usando árboles de decisión aleatorios. No necesita datos etiquetados.
@@ -53,6 +55,12 @@ def render() -> None:
                 status = resp.json()
                 if status.get("trained"):
                     st.success(f"✅ Modelo entrenado con {status['samples']:,} muestras")
+                    propios = status.get("device_models") or {}
+                    if propios:
+                        st.caption("Modelo propio: " + ", ".join(sorted(propios))
+                                   + ". El resto de máquinas usa el modelo global.")
+                    else:
+                        st.caption("Solo modelo global (ninguna máquina tiene datos suficientes para uno propio).")
                     if "stats" in status:
                         s = status["stats"]
                         st.json({
@@ -136,34 +144,41 @@ def render() -> None:
             if len(hist_df) > MAX_FILAS_ANALISIS:
                 st.caption(
                     f"Se analizan solo las últimas {MAX_FILAS_ANALISIS} de {len(hist_df)} "
-                    "lecturas (una llamada HTTP a FastAPI por lectura)."
+                    "lecturas (una única llamada HTTP a FastAPI para todo el lote)."
                 )
                 hist_df = hist_df.tail(MAX_FILAS_ANALISIS)
+            hist_df = hist_df.reset_index(drop=True)
             results = []
-            barra = st.progress(0.0, text="Analizando lecturas...")
-            total_filas = len(hist_df)
-            for i, (_, row) in enumerate(hist_df.iterrows(), start=1):
-                barra.progress(i / total_filas, text=f"Analizando lecturas... {i}/{total_filas}")
+            with st.spinner(f"Analizando {len(hist_df)} lecturas..."):
                 try:
-                    resp = requests.get(
-                        f"{FASTAPI_URL}/machines/{row['device_id']}/predict",
-                        params={"temperature_c": row["avg_temp_c"]},
-                        timeout=3,
+                    resp = requests.post(
+                        f"{FASTAPI_URL}/model/predict_batch",
+                        json={"readings": [
+                            {"device_id": str(d), "temperature_c": float(t)}
+                            for d, t in zip(hist_df["device_id"], hist_df["avg_temp_c"])
+                        ]},
+                        timeout=30,
                     )
                     if resp.ok:
-                        r = resp.json()
-                        results.append({
-                            "ts":           row["ts"],
-                            "device_id":    row["device_id"],
-                            "avg_temp_c":   row["avg_temp_c"],
-                            "is_anomaly":   r["is_anomaly"],
-                            "failure_prob": r["failure_prob"],
-                            "score":        r["anomaly_score"],
-                        })
-                except Exception:
-                    pass
-
-            barra.empty()
+                        for row, r in zip(hist_df.itertuples(index=False), resp.json()["results"]):
+                            score = r["score"]
+                            results.append({
+                                "ts":           row.ts,
+                                "device_id":    row.device_id,
+                                "avg_temp_c":   row.avg_temp_c,
+                                "is_anomaly":   r["is_anomaly"],
+                                # Mismo escalado que failure_prob del endpoint individual
+                                "failure_prob": round(max(0.0, min(1.0, (-score - 0.1) / 0.4)), 4),
+                                "score":        score,
+                            })
+                    else:
+                        try:
+                            detail = resp.json().get("detail", resp.text)
+                        except Exception:
+                            detail = resp.text or f"HTTP {resp.status_code}"
+                        st.error(f"Error API: {detail}")
+                except Exception as e:
+                    st.error(f"Error conectando a FastAPI: {e}")
 
             if not results:
                 st.warning("No se obtuvo respuesta de la API. ¿Está FastAPI corriendo (`api`)? ¿Está el modelo entrenado?")

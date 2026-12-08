@@ -9,8 +9,9 @@ Endpoints:
   GET  /alerts                      → Alertas recientes (avg > 80°C, detección Flink)
   GET  /stats                       → Estadísticas agregadas
   POST /machines/publish            → Publica lectura manual vía MQTT
-  POST /model/train                 → Entrena el modelo ML con datos de InfluxDB
-  GET  /model/status                → Estado del modelo ML
+  POST /model/train                 → Entrena los modelos ML (uno por máquina + global)
+  POST /model/predict_batch         → Predicción de anomalías para un lote de lecturas
+  GET  /model/status                → Estado del modelo ML (y máquinas con modelo propio)
   GET  /metrics                     → Métricas en formato Prometheus (scrape de Prometheus)
 
 Posición en el pipeline:
@@ -26,20 +27,24 @@ Uso:
 Variables de entorno:
   INFLUX_URL (http://influxdb:8086), INFLUX_TOKEN, INFLUX_ORG (ilerna),
   INFLUX_BUCKET (sensores), MQTT_HOST (mosquitto), MQTT_PORT (1883),
-  MQTT_TOPIC (sensors/telemetry), ALERT_THRESHOLD (80.0).
+  MQTT_TOPIC (sensors/telemetry), ALERT_THRESHOLD (80.0),
+  ANOMALY_MODEL_PATH (<repo>/.state/isolation_forest.pkl, ver anomaly_model.py).
 """
 
 import json
+import logging
 import os
 import time
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
+from typing import Optional
 
 import paho.mqtt.client as mqtt
-from fastapi import FastAPI, HTTPException, Query, Request, Response
+from fastapi import FastAPI, HTTPException, Path, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from influxdb_client import InfluxDBClient
 from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_latest
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from .anomaly_model import detector
 
@@ -56,14 +61,40 @@ MQTT_TOPIC = os.getenv("MQTT_TOPIC", "sensors/telemetry")
 ALERT_THRESHOLD = float(os.getenv("ALERT_THRESHOLD", "80.0"))
 """Umbral (°C) de avg_temp_c a partir del cual una ventana se considera alerta."""
 
+log = logging.getLogger("api")
+
+DEVICE_ID_PATTERN = r"^[A-Za-z0-9_-]{1,64}$"
+"""Formato válido de ``device_id``: evita inyectar comillas en las consultas Flux."""
+
+MAX_BATCH = 1000
+"""Máximo de lecturas por petición en ``POST /model/predict_batch``."""
+
+MQTT_PUBLISH_TIMEOUT = 3.0
+"""Segundos máximos esperando el PUBACK del broker en ``POST /machines/publish``."""
+
+_influx_client: Optional[InfluxDBClient] = None
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Ciclo de vida de la API: el cliente InfluxDB compartido se cierra al apagar.
+
+    El cliente se crea de forma perezosa en ``get_influx_client()``, así que la API
+    arranca aunque InfluxDB no esté disponible todavía.
+    """
+    yield
+    close_influx_client()
+
+
 # ── App ───────────────────────────────────────────────────────
 app = FastAPI(
+    lifespan=lifespan,
     title="ILERNA Smart-Industry — Sensor API",
     description=(
         "API REST para monitorización de temperatura de máquinas industriales. "
         "Datos normalizados a Celsius por Apache Flink."
     ),
-    version="2.0.0",
+    version="2.1.0",
 )
 
 app.add_middleware(
@@ -158,12 +189,30 @@ class MachineReading(BaseModel):
 # ── InfluxDB helper ───────────────────────────────────────────
 
 def get_influx_client() -> InfluxDBClient:
-    """Crea un cliente InfluxDB con ``INFLUX_URL``/``INFLUX_TOKEN``/``INFLUX_ORG``.
+    """Devuelve el cliente InfluxDB compartido (``INFLUX_URL``/``INFLUX_TOKEN``/``INFLUX_ORG``).
+
+    Se crea en la primera llamada y se reutiliza en todas las peticiones; crear el
+    objeto no abre ninguna conexión, por lo que no falla si InfluxDB está caído.
+    Lo cierra el ``lifespan`` al apagar la API: los endpoints no deben cerrarlo.
 
     Returns:
-        Cliente nuevo; quien lo use debe cerrarlo con ``close()``.
+        Cliente compartido.
     """
-    return InfluxDBClient(url=INFLUX_URL, token=INFLUX_TOKEN, org=INFLUX_ORG)
+    global _influx_client
+    if _influx_client is None:
+        _influx_client = InfluxDBClient(url=INFLUX_URL, token=INFLUX_TOKEN, org=INFLUX_ORG)
+    return _influx_client
+
+
+def close_influx_client() -> None:
+    """Cierra y olvida el cliente InfluxDB compartido (si existe)."""
+    global _influx_client
+    if _influx_client is not None:
+        try:
+            _influx_client.close()
+        except Exception as e:
+            log.warning("Error cerrando el cliente InfluxDB: %s", e)
+        _influx_client = None
 
 
 # ── Endpoints ─────────────────────────────────────────────────
@@ -176,10 +225,7 @@ def health():
         ``{"status", "influxdb" ("ok"/"error"), "ts"}``. Siempre responde 200.
     """
     try:
-        client = get_influx_client()
-        client.ping()
-        client.close()
-        influx_ok = True
+        influx_ok = bool(get_influx_client().ping())
     except Exception:
         influx_ok = False
 
@@ -245,20 +291,19 @@ def machines_status(
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
-    finally:
-        client.close()
 
 
 @app.get("/machines/{device_id}", tags=["Máquinas"])
 def get_machine_history(
-    device_id: str,
+    device_id: str = Path(..., pattern=DEVICE_ID_PATTERN, description="Identificador del dispositivo"),
     range_minutes: int = Query(30, ge=1, le=1440),
     limit: int = Query(200, ge=1, le=2000),
 ):
     """Historial de temperatura normalizada (°C) de una máquina.
 
     Args:
-        device_id: Identificador del dispositivo (p. ej. "machine-001").
+        device_id: Identificador del dispositivo (p. ej. "machine-001"); solo
+            ``[A-Za-z0-9_-]`` (1-64 caracteres), si no devuelve 422.
         range_minutes: Ventana temporal hacia atrás (1-1440 min).
         limit: Máximo de puntos devueltos (1-2000).
 
@@ -296,8 +341,6 @@ def get_machine_history(
         raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
-    finally:
-        client.close()
 
 
 @app.get("/alerts", tags=["Alertas"])
@@ -345,8 +388,6 @@ def get_alerts(
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
-    finally:
-        client.close()
 
 
 @app.get("/stats", tags=["Estadísticas"])
@@ -396,13 +437,11 @@ def get_stats(range_minutes: int = Query(60, ge=1, le=1440)):
         return {"range_minutes": range_minutes, "stats": sorted(stats, key=lambda x: x["device_id"] or "")}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
-    finally:
-        client.close()
 
 
 @app.get("/machines/{device_id}/predict", tags=["IA — Detección de Anomalías"])
 def predict_anomaly(
-    device_id: str,
+    device_id: str = Path(..., pattern=DEVICE_ID_PATTERN, description="Identificador del dispositivo"),
     temperature_c: float = Query(..., description="Temperatura en °C a evaluar"),
 ):
     """Predice si una temperatura es anómala usando IsolationForest.
@@ -415,17 +454,17 @@ def predict_anomaly(
     Entrena el modelo primero con `POST /model/train`.
 
     Args:
-        device_id: Dispositivo (solo se devuelve en la respuesta; el modelo es global).
+        device_id: Dispositivo; si tiene modelo propio se usa ese, si no el global.
         temperature_c: Temperatura en °C a evaluar.
 
     Returns:
         ``{"device_id", "temperature_c", "is_anomaly", "anomaly_score",
-        "failure_prob", "interpretation", "model_stats"}``.
+        "failure_prob", "interpretation", "model_stats", "model_used"}``.
 
     Raises:
         HTTPException: 503 si el modelo no está entrenado.
     """
-    result = detector.predict(temperature_c)
+    result = detector.predict(temperature_c, device_id)
     if "error" in result:
         raise HTTPException(status_code=503, detail=result["error"])
     return {"device_id": device_id, **result}
@@ -438,17 +477,20 @@ def train_model(
     contamination: float = Query(0.1, ge=0.01, le=0.5,
                                  description="Fracción esperada de anomalías (0.01-0.5)"),
 ):
-    """Entrena el modelo IsolationForest con temperaturas reales de InfluxDB.
+    """Entrena los modelos IsolationForest con temperaturas reales de InfluxDB.
 
-    El modelo aprende la distribución "normal" de temperatura y luego puede
-    detectar puntos estadísticamente raros, sin necesidad de etiquetas.
+    Los modelos aprenden la distribución "normal" de temperatura y luego pueden
+    detectar puntos estadísticamente raros, sin necesidad de etiquetas. Se entrena
+    un modelo por máquina (si tiene al menos 30 muestras) y un modelo global que
+    sirve de respaldo para el resto.
 
     Args:
         range_minutes: Minutos de histórico de ``avg_temp_c`` usados (10-10080).
         contamination: Fracción esperada de anomalías (0.01-0.5).
 
     Returns:
-        ``{"status": "trained", "range_minutes", "trained", "samples", "stats"}``.
+        ``{"status": "trained", "range_minutes", "trained", "samples", "stats",
+        "device_models"}``.
 
     Raises:
         HTTPException: 500 si falla InfluxDB; 422 si hay menos de 10 muestras.
@@ -463,12 +505,13 @@ def train_model(
     """
     try:
         tables = query_api.query(query, org=INFLUX_ORG)
-        temperatures = [r.get_value() for table in tables for r in table.records
-                        if r.get_value() is not None]
+        pares = [(r.values.get("device_id"), r.get_value())
+                 for table in tables for r in table.records
+                 if r.get_value() is not None]
+        temperatures = [t for _, t in pares]
+        device_ids = [d for d, _ in pares]
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error consultando InfluxDB: {e}")
-    finally:
-        client.close()
 
     if len(temperatures) < 10:
         raise HTTPException(
@@ -479,10 +522,50 @@ def train_model(
 
     detector.contamination = contamination
     try:
-        result = detector.train(temperatures)
+        result = detector.train(temperatures, device_ids)
         return {"status": "trained", "range_minutes": range_minutes, **result}
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e))
+
+
+class BatchReading(BaseModel):
+    """Una lectura a evaluar en ``POST /model/predict_batch``."""
+    device_id:     str = Field(..., pattern=DEVICE_ID_PATTERN)
+    temperature_c: float
+
+
+class BatchRequest(BaseModel):
+    """Cuerpo de ``POST /model/predict_batch``: entre 1 y ``MAX_BATCH`` lecturas."""
+    readings: list[BatchReading] = Field(..., min_length=1, max_length=MAX_BATCH)
+
+
+@app.post("/model/predict_batch", tags=["IA — Detección de Anomalías"])
+def predict_batch(body: BatchRequest):
+    """Predice anomalías para un lote de lecturas con una sola petición HTTP.
+
+    Es la versión vectorizada de ``GET /machines/{device_id}/predict``: agrupa las
+    lecturas por modelo (propio de la máquina o global) y hace una única llamada
+    de predicción por modelo.
+
+    Args:
+        body: ``{"readings": [{"device_id", "temperature_c"}, ...]}`` (1-1000 lecturas).
+
+    Returns:
+        ``{"results": [{"device_id", "temperature_c", "is_anomaly", "score"}, ...],
+        "model": {"per_device_models", "fallback": "global"}}``; ``results`` conserva
+        el orden de entrada y ``score`` más negativo significa más anómalo.
+
+    Raises:
+        HTTPException: 503 si el modelo no está entrenado; 422 si el cuerpo no es válido.
+    """
+    try:
+        results = detector.predict_batch([(r.device_id, r.temperature_c) for r in body.readings])
+    except RuntimeError as e:
+        raise HTTPException(status_code=503, detail=str(e))
+    return {
+        "results": results,
+        "model": {"per_device_models": detector.devices_with_model, "fallback": "global"},
+    }
 
 
 @app.get("/model/status", tags=["IA — Detección de Anomalías"])
@@ -491,36 +574,39 @@ def model_status():
 
     Returns:
         ``{"trained": False, "message"}`` o, si está entrenado,
-        ``{"trained": True, "samples", "contamination", "stats"}``.
+        ``{"trained": True, "samples", "contamination", "stats", "device_models",
+        "fallback"}``; ``device_models`` indica qué máquinas tienen modelo propio
+        (y con cuántas muestras); el resto usa el modelo global.
     """
     if not detector.is_trained:
         return {
             "trained":  False,
             "message":  "Modelo no entrenado. Ejecuta POST /model/train primero.",
         }
-    return {
-        "trained":       True,
-        "samples":       detector._n_samples,
-        "contamination": detector.contamination,
-        "stats":         detector._feature_stats,
-    }
+    return detector.status()
 
 
 @app.post("/machines/publish", tags=["Ingesta"], status_code=202)
 def publish_reading(reading: MachineReading):
     """Publica manualmente una lectura de temperatura vía MQTT.
 
-    Añade ``ts`` (UTC) y publica en ``MQTT_TOPIC`` con QoS 1; la lectura entra
-    así en el pipeline normal (bridge → Kafka → Flink). No lleva hash-chain.
+    Añade ``ts`` (UTC) y publica en ``MQTT_TOPIC`` con QoS 1, esperando el PUBACK
+    del broker (máximo ``MQTT_PUBLISH_TIMEOUT`` s) antes de responder.
+
+    Nota: el mensaje NO va firmado con la hash-chain del simulador, así que el
+    verificador de hash de Flink lo desviará a la DLQ (topic ``sensors_invalid``) y
+    no llegará a InfluxDB. Es el comportamiento esperado: sirve para comprobar que
+    la verificación de integridad rechaza mensajes no firmados.
 
     Args:
         reading: Cuerpo JSON con ``device_id``, ``temperature`` y ``unit``.
 
     Returns:
-        ``{"status": "published", "topic", "payload"}`` (HTTP 202).
+        ``{"status": "published", "topic", "payload", "note"}`` (HTTP 202).
 
     Raises:
-        HTTPException: 422 si ``unit`` no es C/F/K; 503 si MQTT no está disponible.
+        HTTPException: 422 si ``unit`` no es C/F/K; 503 si no hay conexión con el
+            broker; 502 si el broker no confirma la publicación.
     """
     if reading.unit.upper() not in ("C", "F", "K"):
         raise HTTPException(status_code=422, detail="unit debe ser C, F o K")
@@ -531,21 +617,40 @@ def publish_reading(reading: MachineReading):
         "unit":        reading.unit.upper(),
         "ts":          datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
+    client = mqtt.Client(
+        mqtt.CallbackAPIVersion.VERSION2,
+        client_id=f"api-pub-{int(time.time() * 1000)}",
+    )
     try:
-        client = mqtt.Client(
-            mqtt.CallbackAPIVersion.VERSION2,
-            client_id=f"api-pub-{int(time.time())}",
-        )
-        client.connect(MQTT_HOST, MQTT_PORT, keepalive=5)
-        result = client.publish(MQTT_TOPIC, json.dumps(payload), qos=1)
-        client.disconnect()
+        try:
+            client.connect(MQTT_HOST, MQTT_PORT, keepalive=5)
+        except Exception as e:
+            raise HTTPException(status_code=503, detail=f"No se pudo conectar a MQTT: {e}")
+        client.loop_start()
+        try:
+            info = client.publish(MQTT_TOPIC, json.dumps(payload), qos=1)
+            if info.rc != mqtt.MQTT_ERR_SUCCESS:
+                raise HTTPException(status_code=502, detail=f"Error MQTT rc={info.rc}")
+            info.wait_for_publish(timeout=MQTT_PUBLISH_TIMEOUT)
+            if not info.is_published():
+                raise HTTPException(
+                    status_code=502,
+                    detail=f"El broker no confirmó (PUBACK) en {MQTT_PUBLISH_TIMEOUT:.0f}s")
+        except HTTPException:
+            raise
+        except Exception as e:
+            raise HTTPException(status_code=502, detail=f"Fallo publicando en MQTT: {e}")
+    finally:
+        try:
+            client.loop_stop()
+            client.disconnect()
+        except Exception:
+            pass
 
-        if result.rc != mqtt.MQTT_ERR_SUCCESS:
-            raise HTTPException(status_code=503, detail=f"Error MQTT rc={result.rc}")
-
-        MQTT_PUBLISHED.inc()
-        return {"status": "published", "topic": MQTT_TOPIC, "payload": payload}
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(status_code=503, detail=f"No se pudo conectar a MQTT: {e}")
+    MQTT_PUBLISHED.inc()
+    return {
+        "status": "published",
+        "topic": MQTT_TOPIC,
+        "payload": payload,
+        "note": "Mensaje sin firma hash-chain: Flink lo enviará a la DLQ (sensors_invalid).",
+    }

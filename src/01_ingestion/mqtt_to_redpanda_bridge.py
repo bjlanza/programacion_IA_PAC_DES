@@ -48,10 +48,15 @@ import paho.mqtt.client as mqtt
 from confluent_kafka import Producer
 
 try:  # prometheus_client es opcional: sin él el puente funciona sin métricas
-    from prometheus_client import Counter, start_http_server
+    from prometheus_client import CollectorRegistry, Counter, start_http_server
 except ImportError:  # pragma: no cover
     Counter = None
     start_http_server = None
+    CollectorRegistry = None
+
+# Registro propio (no el global): si el módulo se importa dos veces (tests,
+# notebooks) no falla con "Duplicated timeseries".
+_REGISTRY = CollectorRegistry() if CollectorRegistry is not None else None
 
 logging.basicConfig(
     level=os.getenv("LOG_LEVEL", "INFO"),
@@ -111,7 +116,7 @@ def _counter(name: str, doc: str, labels=()):
     """Crea un Counter de Prometheus, o un sustituto inerte si no hay librería."""
     if Counter is None:
         return _NoMetric()
-    return Counter(name, doc, labels)
+    return Counter(name, doc, labels, registry=_REGISTRY)
 
 
 M_RECEIVED  = _counter("iot_bridge_messages_received_total", "Mensajes MQTT recibidos")
@@ -146,7 +151,7 @@ def start_metrics_server(port: int = METRICS_PORT) -> bool:
                     port, start_http_server is not None)
         return False
     try:
-        start_http_server(port, addr="0.0.0.0")
+        start_http_server(port, addr="0.0.0.0", registry=_REGISTRY)
         log.info("Métricas Prometheus en http://0.0.0.0:%d/metrics", port)
         return True
     except OSError as e:

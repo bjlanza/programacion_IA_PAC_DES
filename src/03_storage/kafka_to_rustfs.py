@@ -46,9 +46,13 @@ from botocore.exceptions import ClientError
 from confluent_kafka import Consumer, KafkaError, KafkaException
 
 try:  # prometheus_client es opcional: sin él el writer funciona sin métricas
-    from prometheus_client import Counter, Gauge, start_http_server
+    from prometheus_client import CollectorRegistry, Counter, Gauge, start_http_server
 except ImportError:  # pragma: no cover
-    Counter = Gauge = start_http_server = None
+    Counter = Gauge = start_http_server = CollectorRegistry = None
+
+# Registro propio (no el global): si el módulo se importa dos veces (tests,
+# notebooks) no falla con "Duplicated timeseries".
+_REGISTRY = CollectorRegistry() if CollectorRegistry is not None else None
 
 # ── Configuración ──────────────────────────────────────────────
 KAFKA_BROKER = os.getenv("KAFKA_BROKER", "redpanda:29092")
@@ -93,7 +97,7 @@ class _NoMetric:
 
 def _metric(kind, name: str, doc: str):
     """Crea una métrica Prometheus (Counter/Gauge) o un sustituto inerte."""
-    return kind(name, doc) if kind is not None else _NoMetric()
+    return kind(name, doc, registry=_REGISTRY) if kind is not None else _NoMetric()
 
 
 M_CONSUMED    = _metric(Counter, "iot_writer_records_consumed_total", "Registros consumidos de Kafka")
@@ -118,7 +122,7 @@ def start_metrics_server(port: int = METRICS_PORT) -> bool:
         print(f"[writer] ⚠ Métricas Prometheus desactivadas (puerto={port})")
         return False
     try:
-        start_http_server(port, addr="0.0.0.0")
+        start_http_server(port, addr="0.0.0.0", registry=_REGISTRY)
         print(f"[writer] Métricas Prometheus en http://0.0.0.0:{port}/metrics")
         return True
     except OSError as e:
