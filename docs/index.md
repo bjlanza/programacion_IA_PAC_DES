@@ -13,6 +13,7 @@ de los datos. Proyecto docente del *Curso de Especialización en Inteligencia Ar
 - [Ficha técnica](02_ficha_tecnica.md): decisiones y componentes.
 - [Guía de depuración](03_debug_guide.md) y [Smoke test](00_smoke_test_checklist.md).
 - [Teoría](04_preguntas_teoria.md) y [Ejercicios prácticos](05_ejercicios_practicos.md).
+- Retos adicionales: [básicos](06_retos_basicos.md), [intermedios](07_retos_intermedios.md) y [avanzados](08_retos_avanzados.md).
 - [Notebooks](notebooks/01_exploracion_datos.ipynb) de análisis.
 - [Referencia del código](referencia/index.md), generada desde los docstrings.
 - [Repositorio en GitHub](https://github.com/bjlanza/programacion_IA_PAC_DES).

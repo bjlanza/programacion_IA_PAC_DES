@@ -115,6 +115,9 @@ nav:
       - Guía de depuración: 03_debug_guide.md
       - Teoría: 04_preguntas_teoria.md
       - Ejercicios prácticos: 05_ejercicios_practicos.md
+      - Retos básicos: 06_retos_basicos.md
+      - Retos intermedios: 07_retos_intermedios.md
+      - Retos avanzados: 08_retos_avanzados.md
       - Grafana endpoints: 05_grafana_endpoints.md
       - Smoke test: 00_smoke_test_checklist.md
       - Cómo se publica esta documentación: publicacion.md
