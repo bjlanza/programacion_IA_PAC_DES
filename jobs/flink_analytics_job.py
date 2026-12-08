@@ -205,7 +205,7 @@ def main():
         org=INFLUX_ORG,
         bucket=INFLUX_BUCKET,
         threshold=ALERT_THRESHOLD,
-    )).print()
+    )).uid("influx-writer").print()
 
     log.info("Ejecutando job de analítica...")
     env.execute("sensor-analytics-tumble-1min")

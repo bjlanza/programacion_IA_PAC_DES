@@ -53,3 +53,6 @@ htmlcov/
 # Documentación web generada (MkDocs): se publica con GitHub Actions, no se versiona
 site/
 .cache/
+
+# Estado persistente del pipeline (cadena de hashes, marcador, procesos, log de reanudar)
+.state/

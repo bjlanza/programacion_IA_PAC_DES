@@ -8,6 +8,8 @@ volumes:
   rustfs-logs:
   grafana-data:
   prometheus-data:
+  # Checkpoints de Flink (estado + offsets Kafka): permiten reanudar los jobs tras parar el Codespace
+  flink-checkpoints:
 
 
 networks:
@@ -129,10 +131,18 @@ services:
         jobmanager.memory.process.size: 1024m
         rest.port: 8081
         rest.bind-address: 0.0.0.0
+        state.backend.type: hashmap
+        state.checkpoints.num-retained: 2
+        execution.checkpointing.interval: 30s
+        execution.checkpointing.externalized-checkpoint-retention: RETAIN_ON_CANCELLATION
+        restart-strategy.type: fixed-delay
+        restart-strategy.fixed-delay.attempts: 10
+        restart-strategy.fixed-delay.delay: 10s
         metrics.reporter.prom.factory.class: org.apache.flink.metrics.prometheus.PrometheusReporterFactory
         metrics.reporter.prom.port: 9249
     volumes:
       - ../jobs:/opt/flink/jobs
+      - flink-checkpoints:/opt/flink/checkpoints
     healthcheck:
       test: ["CMD", "pgrep", "-f", "jobmanager"]
       interval: 30s
@@ -166,10 +176,18 @@ services:
         taskmanager.numberOfTaskSlots: 4
         taskmanager.memory.process.size: 1536m
         python.fn-execution.memory.managed.fraction: 0.3
+        state.backend.type: hashmap
+        state.checkpoints.num-retained: 2
+        execution.checkpointing.interval: 30s
+        execution.checkpointing.externalized-checkpoint-retention: RETAIN_ON_CANCELLATION
+        restart-strategy.type: fixed-delay
+        restart-strategy.fixed-delay.attempts: 10
+        restart-strategy.fixed-delay.delay: 10s
         metrics.reporter.prom.factory.class: org.apache.flink.metrics.prometheus.PrometheusReporterFactory
         metrics.reporter.prom.port: 9249
     volumes:
       - ../jobs:/opt/flink/jobs
+      - flink-checkpoints:/opt/flink/checkpoints
     healthcheck:
       test: ["CMD", "pgrep", "-f", "taskmanager"]
       interval: 30s

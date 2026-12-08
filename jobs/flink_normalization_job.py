@@ -99,6 +99,8 @@ def main():
     t_env = StreamTableEnvironment.create(env)
 
     t_env.create_temporary_function("to_celsius", to_celsius)
+    # Nombre fijo del job: reanudar.sh lo localiza por nombre (sin esto sería "insert-into_...")
+    t_env.get_config().set("pipeline.name", "sensor-normalization-dlq")
 
     log.info("Broker: %s | %s → %s (DLQ: %s)",
              KAFKA_BROKER, KAFKA_INPUT, KAFKA_OUTPUT, KAFKA_DLQ)

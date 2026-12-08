@@ -28,7 +28,7 @@ flink-jobs
 Debe mostrar exactamente **3 jobs RUNNING**:
 | Job | Descripción |
 |-----|-------------|
-| `insert-into...sensors_clean,sensors_invalid` | flink_normalization_job |
+| `sensor-normalization-dlq` | flink_normalization_job |
 | `sensor-analytics-tumble-1min` | flink_analytics_job |
 | `sensor-hash-chain-verifier` | flink_hash_verifier_job |
 
@@ -67,8 +67,25 @@ docker exec $(jm) flink run -py /opt/flink/jobs/flink_normalization_job.py
 
 ### Relanzar todos los jobs
 ```bash
-flink-restart
+flink-restart     # cancela y relanza restaurando el último checkpoint de cada job
 ```
+
+### Reanudar tras parar el Codespace (problemas)
+
+`reanudar` (alias `resume`) relanza los jobs desde su último checkpoint sin borrar datos; el progreso queda en `.state/reanudar.log` y `estado` resume todo.
+
+```bash
+estado                              # jobs, último checkpoint, procesos, lag
+tail -n 40 .state/reanudar.log      # qué hizo la reanudación automática
+docker exec $(jm) ls /opt/flink/checkpoints/hash_verifier   # ¿hay checkpoints?
+```
+
+| Síntoma | Causa y solución |
+|---|---|
+| `reanudar` dice "arrancado de cero (sin checkpoint)" | El Codespace se paró antes del primer checkpoint (30 s) o se borró el volumen `flink-checkpoints`. El hash verifier relee `sensors_raw` desde el principio: habrá duplicados, pero la cadena sigue siendo válida. |
+| Un job pasa a `FAILED` justo tras restaurar | El checkpoint no es compatible (se cambió el código/SQL del job) o está corrupto. Mira `docker exec $(jm) cat /tmp/flink_<job>.log`. Solución: `reset-pipeline` (borra checkpoints y topics y empieza de cero). |
+| Todo va al DLQ (`sensors_invalid`) tras reanudar | La cadena del simulador y el estado del verifier se desincronizaron (p. ej. se perdieron mensajes MQTT sin pasar por el bridge). Solución: `reset-pipeline`. |
+| Hay duplicados tras reanudar | Esperado: los sinks Kafka son *at-least-once* y se reprocesa lo posterior al último checkpoint. |
 
 ### Cancelar un job por ID
 ```bash

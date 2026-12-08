@@ -1,32 +1,64 @@
 #!/usr/bin/env bash
 # ─────────────────────────────────────────────
-# init_pipeline.sh — Inicializa topics Kafka, bucket RustFS, jobs Flink y aliases
+# init_pipeline.sh — Inicializa el pipeline la PRIMERA vez (topics, bucket, jobs Flink, aliases)
 #
 # Qué hace: (1) recrea los topics Kafka de Redpanda, (2) crea el bucket de RustFS y
-#           purga datos con esquema antiguo, (3) lanza los jobs Flink (normalización,
-#           analítica, hash-chain) en el jobmanager, (4) arranca rustfs-writer (cold path),
-#           instala opcionalmente el AWS CLI (setup_s3_cli.sh) y define los aliases de
-#           desarrollo (sim, bridge, api, ui, compact, verify, ...). Escribe en /tmp/*.log.
-# Uso:      source .devcontainer/init_pipeline.sh    (con `source`, para que los aliases
-#           queden activos en la shell; ejecutar tras confirmar que la infraestructura
-#           está healthy, p. ej. tras start.sh)
-# Variables: SIM_CHAIN_STATE (fichero de estado de la cadena de hashes a borrar,
-#           por defecto /tmp/sim_chain_state.json)
+#           purga datos con esquema antiguo, (3) cancela los jobs Flink anteriores, borra
+#           sus checkpoints y lanza los 3 jobs nuevos (normalización, hash-chain,
+#           analítica) con su directorio de checkpoints, (4) arranca rustfs-writer
+#           (cold path), (5) escribe .state/pipeline_inicializado, instala opcionalmente el
+#           AWS CLI (setup_s3_cli.sh) y define los aliases (sim, ui, reanudar, estado, ...).
+#           Si el pipeline YA estaba inicializado NO purga nada por sorpresa: pregunta si se
+#           quiere reanudar (opción por defecto, no borra datos) o reiniciar de cero.
+# Uso:      source .devcontainer/init_pipeline.sh            (primera vez; con `source`
+#           para que los aliases queden activos en la shell)
+#           reset-pipeline [--yes]   (alias de `source ... init_pipeline.sh --reset`: borra
+#           topics, checkpoints y cadena, pide escribir SI salvo con --yes)
+# Variables: SIM_CHAIN_STATE (cadena de hashes del simulador; por defecto
+#           .state/sim_chain_state.json en la raíz del repo)
 # ─────────────────────────────────────────────
-# ── Entorno Python (uv): usa el venv del proyecto aunque el PATH no lo incluya ──
-# En el devcontainer remoteEnv ya lo añade al PATH; esto cubre shells sin ese entorno.
-_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-if [[ -x "${_ROOT}/.venv/bin/python" ]]; then
-  export VIRTUAL_ENV="${_ROOT}/.venv"
-  case ":${PATH}:" in *":${_ROOT}/.venv/bin:"*) ;; *) export PATH="${_ROOT}/.venv/bin:${PATH}" ;; esac
+# ── Entorno Python (uv) y funciones compartidas ──
+_INIT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=pipeline_lib.sh
+source "${_INIT_DIR}/pipeline_lib.sh"
+pl_activate_venv
+
+GREEN="${PL_GREEN}"; YELLOW="${PL_YELLOW}"; RED="${PL_RED}"; CYAN="${PL_CYAN}"; NC="${PL_NC}"
+
+# ── Argumentos y decisión: iniciar / reanudar / reiniciar ────
+_INIT_RESET=0; _INIT_YES=0; _INIT_MODE="init"
+for _a in "$@"; do
+  case "${_a}" in
+    --reset) _INIT_RESET=1 ;;
+    --yes|-y) _INIT_YES=1 ;;
+  esac
+done
+
+if [[ "${_INIT_RESET}" == "1" ]]; then
+  _INIT_MODE="init"
+  if [[ "${_INIT_YES}" != "1" ]]; then
+    echo -e "${YELLOW}⚠️  reset-pipeline BORRA los topics Kafka, los checkpoints de Flink y la cadena de hashes.${NC}"
+    echo "    (InfluxDB y el datalake de RustFS no se tocan.)"
+    read -r -p "    ¿Seguro? escribe SI para continuar: " _ANS
+    if [[ "${_ANS}" != "SI" ]]; then
+      echo "    Cancelado. No se ha borrado nada."
+      return 0 2>/dev/null || exit 0
+    fi
+  fi
+elif pl_is_initialized; then
+  # Decisión de diseño: volver a ejecutar init en un pipeline ya inicializado era la forma
+  # más fácil de perder datos sin querer. Por defecto se reanuda (no destructivo).
+  echo -e "${YELLOW}ℹ️  El pipeline ya estaba inicializado (.state/pipeline_inicializado).${NC}"
+  _INIT_MODE="resume"
+  if [[ -t 0 ]]; then
+    echo "    Enter = reanudar sin borrar nada (recomendado) · escribe 'reset' para empezar de cero"
+    read -r -p "    > " _ANS
+    if [[ "${_ANS}" == "reset" ]]; then
+      read -r -p "    ¿Seguro? escribe SI para borrar topics, checkpoints y cadena: " _ANS
+      if [[ "${_ANS}" == "SI" ]]; then _INIT_MODE="init"; else echo "    Cancelado. No se ha borrado nada."; return 0 2>/dev/null || exit 0; fi
+    fi
+  fi
 fi
-
-
-GREEN="\033[0;32m"
-YELLOW="\033[1;33m"
-RED="\033[0;31m"
-CYAN="\033[0;36m"
-NC="\033[0m"
 
 echo ""
 echo "╔══════════════════════════════════════════════════════╗"
@@ -34,185 +66,61 @@ echo "║     ILERNA - Inicializando pipeline de datos...     ║"
 echo "╚══════════════════════════════════════════════════════╝"
 echo ""
 
-# ── 1. Topics Redpanda ───────────────────────────────────────
-echo ">>> [1/4] Recreando topics Kafka (purga mensajes de sesiones anteriores)..."
-RP_ID="$(docker ps -qf 'label=com.docker.compose.service=redpanda' 2>/dev/null | head -1 || true)"
+_ip_full_init() {
+  # ── 1. Topics Redpanda ─────────────────────────────────────
+  echo ">>> [1/4] Recreando topics Kafka (purga mensajes de sesiones anteriores)..."
+  # Antes de purgar: cancela jobs y borra sus checkpoints (sus offsets ya no valdrían)
+  pl_wipe_state
+  pl_recreate_topics
+  # La cadena hash empieza de cero junto con los topics y el estado de Flink.
+  # Si 'sim' ya estaba corriendo, reinícialo después (Ctrl+C y 'sim').
+  pl_reset_chain
 
-if [[ -n "${RP_ID}" ]]; then
-  for TOPIC in sensors_raw sensors_clean sensors_invalid sensors_verified; do
-    docker exec "${RP_ID}" rpk topic delete "${TOPIC}" > /dev/null 2>&1 || true
-    docker exec "${RP_ID}" rpk topic create "${TOPIC}" -p 1 -r 1 > /dev/null 2>&1 \
-      && echo -e "    ${GREEN}✅ Topic ${TOPIC} recreado${NC}" \
-      || echo -e "    ${YELLOW}⚠️  No se pudo crear topic ${TOPIC}${NC}"
-  done
-else
-  echo -e "    ${YELLOW}⚠️  Redpanda no encontrado${NC}"
-fi
-# La cadena hash empieza de cero junto con los topics y el estado de Flink.
-# Si 'sim' ya estaba corriendo, reinícialo después (Ctrl+C y 'sim').
-rm -f "${SIM_CHAIN_STATE:-/tmp/sim_chain_state.json}"
+  # ── 2. Bucket RustFS ───────────────────────────────────────
+  echo ""
+  echo ">>> [2/4] Creando bucket RustFS y purgando archivos con schema incorrecto..."
+  pl_ensure_bucket 1
+  # (El servidor S3 es RustFS: no incluye el cliente `mc`; el bucket se crea con boto3.)
 
-# ── 2. Bucket RustFS ──────────────────────────────────────────
-echo ""
-echo ">>> [2/4] Creando bucket RustFS y purgando archivos con schema incorrecto..."
-python3 -c "
-import boto3, json, sys
-from botocore.config import Config
-from botocore.exceptions import ClientError
-
-try:
-    c = boto3.client('s3', endpoint_url='http://rustfs:9000', aws_access_key_id='admin',
-                     aws_secret_access_key='Ilerna_Programaci0n', region_name='us-east-1',
-                     config=Config(signature_version='s3v4', s3={'addressing_style': 'path'}))
-
-    try:
-        c.head_bucket(Bucket='datalake')
-        print('    \033[33mℹ️  Bucket datalake ya existe\033[0m')
-    except ClientError:
-        c.create_bucket(Bucket='datalake')
-        print('    \033[32m✅ Bucket datalake creado\033[0m')
-
-    # Purgar archivos con schema incorrecto (temperature en lugar de temperature_c).
-    # Ocurre cuando el pipeline se ejecutó antes de que la normalización Flink estuviera
-    # lista, escribiendo datos de sensors_raw en lugar de sensors_clean.
-    objs = []
-    for page in c.get_paginator('list_objects_v2').paginate(Bucket='datalake', Prefix='clean/'):
-        objs.extend(page.get('Contents', []))
-    if objs:
-        data = c.get_object(Bucket='datalake', Key=objs[0]['Key'])['Body']
-        first_line = data.read(512).decode('utf-8', errors='ignore').splitlines()[0]
-        data.close()
-        try:
-            fields = set(json.loads(first_line).keys())
-        except Exception:
-            fields = set()
-
-        if 'temperature' in fields and 'temperature_c' not in fields:
-            for o in objs:
-                c.delete_object(Bucket='datalake', Key=o['Key'])
-            print(f'    \033[33m⚠️  Schema incorrecto detectado (temperature sin _c) — {len(objs)} archivos purgados\033[0m')
-            print(f'    \033[32m✅ RustFS listo para recibir datos con schema correcto (temperature_c)\033[0m')
-        else:
-            print(f'    \033[32m✅ {len(objs)} archivos en datalake con schema correcto\033[0m')
-    else:
-        print('    \033[32m✅ Bucket datalake vacío — listo\033[0m')
-
-except Exception as e:
-    print(f'    \033[33m⚠️  RustFS no disponible: {e}\033[0m', file=sys.stderr)
-" 2>&1 || true
-
-# (El servidor S3 es RustFS: no incluye el cliente `mc`, por lo que ya no se
-#  configura ningún alias. El bucket se crea arriba con la librería Python `boto3`.)
-
-# ── 3. Jobs Flink ────────────────────────────────────────────
-echo ""
-echo ">>> [3/4] Lanzando jobs Flink..."
-JM_ID="$(docker ps -qf 'label=com.docker.compose.service=jobmanager' 2>/dev/null | head -1 || true)"
-
-if [[ -n "${JM_ID}" ]]; then
-  # Obtener estado actual de jobs
-  JOBS_JSON=$(docker exec "${JM_ID}" bash -c \
-    "curl -s http://localhost:8081/jobs/overview 2>/dev/null || echo '{\"jobs\":[]}'")
-
-  RUNNING_JOBS=$(echo "${JOBS_JSON}" | python3 -c \
-    "import sys,json; d=json.load(sys.stdin); print(len([j for j in d.get('jobs',[]) if j['state']=='RUNNING']))" \
-    2>/dev/null || echo 0)
-
-  FAILED_IDS=$(echo "${JOBS_JSON}" | python3 -c \
-    "import sys,json; d=json.load(sys.stdin); print(' '.join(j['jid'] for j in d.get('jobs',[]) if j['state']=='FAILED'))" \
-    2>/dev/null || echo "")
-
-  if [[ "${RUNNING_JOBS}" -eq 3 ]]; then
-    echo -e "    ${GREEN}✅ Los 3 jobs ya están RUNNING — nada que hacer${NC}"
-  else
-    # Cancelar jobs fallidos
-    if [[ -n "${FAILED_IDS}" ]]; then
-      echo -e "    ${YELLOW}⚠️  Cancelando jobs fallidos...${NC}"
-      for ID in ${FAILED_IDS}; do
-        docker exec "${JM_ID}" bash -c \
-          "curl -s -X PATCH 'http://localhost:8081/jobs/${ID}?mode=cancel' > /dev/null 2>&1" || true
-      done
-      sleep 2
-    fi
-
-    # Si quedan jobs corriendo (parcialmente activo), cancelar todo para evitar duplicados
-    if [[ "${RUNNING_JOBS}" -gt 0 && "${RUNNING_JOBS}" -lt 3 ]]; then
-      echo -e "    ${YELLOW}⚠️  Pipeline incompleto (${RUNNING_JOBS}/3 running) — reiniciando todos${NC}"
-      ALL_IDS=$(echo "${JOBS_JSON}" | python3 -c \
-        "import sys,json; d=json.load(sys.stdin); print(' '.join(j['jid'] for j in d.get('jobs',[]) if j['state']=='RUNNING'))" \
-        2>/dev/null || echo "")
-      for ID in ${ALL_IDS}; do
-        docker exec "${JM_ID}" bash -c \
-          "curl -s -X PATCH 'http://localhost:8081/jobs/${ID}?mode=cancel' > /dev/null 2>&1" || true
-      done
-      sleep 3
-    fi
-
-    # Lanzar los 3 jobs
-    JOBS=(flink_normalization_job.py flink_hash_verifier_job.py flink_analytics_job.py)
-    TOTAL=${#JOBS[@]}
-    IDX=0
-    for JOB in "${JOBS[@]}"; do
-      IDX=$((IDX + 1))
-      echo -n "    [${IDX}/${TOTAL}] Enviando ${JOB}..."
-      docker exec "${JM_ID}" bash -c \
-        "nohup flink run -py /opt/flink/jobs/${JOB} \
-         > /tmp/flink_${JOB%.py}.log 2>&1 &" \
+  # ── 3. Jobs Flink ──────────────────────────────────────────
+  echo ""
+  echo ">>> [3/4] Lanzando jobs Flink (con checkpoints cada 30 s en ${PL_CHK_BASE}/<job>)..."
+  local entry key script name idx=0 names=()
+  if [[ -n "$(pl_jm_id)" ]]; then
+    for entry in "${PL_JOBS[@]}"; do
+      IFS='|' read -r key script name <<< "${entry}"
+      idx=$((idx + 1))
+      echo -n "    [${idx}/${#PL_JOBS[@]}] Enviando ${script}..."
+      pl_submit_job "${script}" "${key}" "" \
         && echo -e " ${GREEN}✅${NC}" \
-        || echo -e " ${YELLOW}⚠️  (ver /tmp/flink_${JOB%.py}.log)${NC}"
+        || echo -e " ${YELLOW}⚠️  (ver /tmp/${script%.py}.log en el jobmanager)${NC}"
+      names+=("${name}")
       sleep 4
     done
-
-    # Esperar a que los 3 jobs estén RUNNING antes de continuar
-    echo -n "    Esperando RUNNING"
-    MAX_WAIT=90
-    WAITED=0
-    while true; do
-      RUNNING_COUNT=$(curl -s http://jobmanager:8081/jobs/overview 2>/dev/null \
-        | python3 -c "
-import sys,json
-d=json.load(sys.stdin)
-print(len([j for j in d.get('jobs',[]) if j['state']=='RUNNING']))
-" 2>/dev/null || echo 0)
-      if [[ "${RUNNING_COUNT}" -ge 3 ]]; then
-        echo -e " ${GREEN}✅ Los 3 jobs están RUNNING${NC}"
-        break
-      fi
-      if [[ ${WAITED} -ge ${MAX_WAIT} ]]; then
-        echo -e " ${YELLOW}⚠️  Timeout — verifica con: flink-jobs${NC}"
-        break
-      fi
-      echo -n "."
-      sleep 3
-      WAITED=$((WAITED + 3))
-    done
-  fi
-else
-  echo -e "    ${YELLOW}⚠️  jobmanager no encontrado${NC}"
-fi
-
-# ── 4. RustFS writer (cold path) ──────────────────────────────
-echo ""
-echo ">>> [4/4] Arrancando rustfs-writer (cold path)..."
-if pgrep -f "kafka_to_rustfs.py" > /dev/null 2>&1; then
-  echo -e "    ${GREEN}✅ rustfs-writer ya está corriendo${NC}"
-else
-  nohup python /workspaces/programacion_IA_PAC_DES/src/03_storage/kafka_to_rustfs.py \
-    > /tmp/rustfs_writer.log 2>&1 &
-  WRITER_PID=$!
-  sleep 3
-  if kill -0 "${WRITER_PID}" 2>/dev/null; then
-    echo -e "    ${GREEN}✅ rustfs-writer corriendo (PID ${WRITER_PID}) — log: /tmp/rustfs_writer.log${NC}"
+    pl_wait_jobs_running 90 "${names[@]}" || echo -e "    ${YELLOW}⚠️  Timeout — verifica con: estado${NC}"
   else
-    echo -e "    ${RED}❌ rustfs-writer se cayó al arrancar — revisa: tail /tmp/rustfs_writer.log${NC}"
+    echo -e "    ${YELLOW}⚠️  jobmanager no encontrado${NC}"
   fi
+
+  # ── 4. RustFS writer (cold path) ───────────────────────────
+  echo ""
+  echo ">>> [4/4] Arrancando rustfs-writer (cold path)..."
+  pl_proc_start_default rustfs-writer || true
+
+  pl_mark_initialized
+}
+
+if [[ "${_INIT_MODE}" == "init" ]]; then
+  _ip_full_init
+else
+  bash "${_INIT_DIR}/resume_pipeline.sh" || true
 fi
+unset -f _ip_full_init
 
 # ── Herramientas S3 opcionales (nunca bloquean el pipeline) ──
 # AWS CLI con perfil "rustfs" + función `s3`, y cliente web s3manager en :19002.
 echo ""
 echo ">>> Herramientas S3 (opcionales: si fallan, solo avisan)..."
-_INIT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 bash "${_INIT_DIR}/setup_s3_cli.sh" || true
 bash "${_INIT_DIR}/s3web.sh" start || true
 
@@ -275,38 +183,42 @@ tm-health() {
   fi
 }
 flink-restart() {
-  local JM_ID
-  JM_ID="$(jm)"
+  # Cancela los jobs y los relanza RESTAURANDO desde su último checkpoint (no pierde estado ni offsets)
   echo ">>> Cancelando jobs existentes..."
-  local ACTIVE_IDS
-  ACTIVE_IDS=$(docker exec "${JM_ID}" bash -c "curl -s http://localhost:8081/jobs/overview" 2>/dev/null \
-    | python3 -c "
-import sys,json
-d=json.load(sys.stdin)
-print(' '.join(j['jid'] for j in d.get('jobs',[]) if j['state'] not in ('CANCELED','FINISHED')))
-" 2>/dev/null || echo "")
-  if [[ -n "${ACTIVE_IDS}" ]]; then
-    for ID in ${ACTIVE_IDS}; do
-      docker exec "${JM_ID}" bash -c "curl -s -X PATCH 'http://localhost:8081/jobs/${ID}?mode=cancel' > /dev/null"
-      echo "  Cancelado: ${ID:0:8}"
-    done
-    sleep 5
-  else
-    echo "  No hay jobs activos"
-  fi
-  echo ">>> Relanzando jobs Flink..."
-  for JOB in flink_normalization_job flink_hash_verifier_job flink_analytics_job; do
-    echo "  Lanzando ${JOB}..."
-    docker exec "${JM_ID}" bash -c "nohup flink run -py /opt/flink/jobs/${JOB}.py > /tmp/${JOB}.log 2>&1 &"
-    sleep 4
-  done
+  source /workspaces/programacion_IA_PAC_DES/.devcontainer/pipeline_lib.sh
+  pl_cancel_all_jobs
+  bash /workspaces/programacion_IA_PAC_DES/.devcontainer/resume_pipeline.sh --sin-procesos
   echo ">>> Estado:"
   flink-jobs
 }
 
+# Reanudar tras parar/reanudar el Codespace (no borra datos) y estado de todo el pipeline
+alias reanudar='bash /workspaces/programacion_IA_PAC_DES/.devcontainer/resume_pipeline.sh'
+alias resume='bash /workspaces/programacion_IA_PAC_DES/.devcontainer/resume_pipeline.sh'
+alias estado='bash /workspaces/programacion_IA_PAC_DES/.devcontainer/estado_pipeline.sh'
+# DESTRUCTIVO: topics + checkpoints + cadena de hashes; pide escribir SI (o usa --yes)
+alias reset-pipeline='source /workspaces/programacion_IA_PAC_DES/.devcontainer/init_pipeline.sh --reset'
+# Detiene procesos en background registrados en .state/procesos (bridge, rustfs-writer, ...)
+procesos-parar() {
+  source /workspaces/programacion_IA_PAC_DES/.devcontainer/pipeline_lib.sh
+  local n
+  if [[ $# -eq 0 ]]; then echo "Uso: procesos-parar <nombre>|todos   (registrados: $(pl_proc_names | tr '\n' ' '))"; return 0; fi
+  if [[ "$1" == "todos" ]]; then pl_proc_stop_all; echo "Procesos detenidos"; return 0; fi
+  for n in "$@"; do pl_proc_stop "${n}" && echo "${n} detenido"; done
+}
+# bridge y rustfs-writer: si ya corren en background (p. ej. relanzados por `reanudar`) no
+# se duplican (un segundo bridge duplicaría mensajes en sensors_raw).
+_bg_guard() {
+  source /workspaces/programacion_IA_PAC_DES/.devcontainer/pipeline_lib.sh
+  if pl_proc_alive "$1" "$2"; then
+    echo "$1 ya está corriendo (background). Log: $(pl_proc_field "$1" 2). Para pararlo: procesos-parar $1"
+    return 1
+  fi
+}
+bridge() { _bg_guard bridge "python src/01_ingestion/mqtt_to_redpanda_bridge.py" || return 0; python src/01_ingestion/mqtt_to_redpanda_bridge.py "$@"; }
+rustfs-writer() { _bg_guard rustfs-writer "python src/03_storage/kafka_to_rustfs.py" || return 0; python src/03_storage/kafka_to_rustfs.py "$@"; }
+
 alias sim='python src/01_ingestion/sensor_simulator.py --machines 5 --fault-rate 0.1'
-alias bridge='python src/01_ingestion/mqtt_to_redpanda_bridge.py'
-alias rustfs-writer='python src/03_storage/kafka_to_rustfs.py'
 alias rustfs-status='pgrep -fa kafka_to_rustfs && tail -20 /tmp/rustfs_writer.log || echo "rustfs-writer NO está corriendo. Lanza: rustfs-writer &"'
 alias rustfs-log='tail -f /tmp/rustfs_writer.log'
 alias compact='python src/03_storage/compact_to_parquet.py'
@@ -363,12 +275,17 @@ alias aliases='echo "
   flink-jobs     → Lista jobs activos con nombre y estado
   flink-status   → Resumen de jobs + TaskManagers y slots
   flink-logs     → Últimas 20 líneas de cada log de job
-  flink-restart  → Relanza los 3 jobs Flink
+  flink-restart  → Cancela y relanza los 3 jobs Flink restaurando su último checkpoint
   tm-health      → Restarts, OOM y recursos del TaskManager
   resources      → CPU, RAM, disco y stats de contenedores
   prom-targets   → Estado de los targets de Prometheus (UI en :19090/targets)
   verify         → Verificación completa del pipeline
   mqtt-sub       → Suscribe a sensors/telemetry
+  reanudar       → Tras parar/reanudar el Codespace: relanza jobs (desde checkpoint) y procesos, SIN borrar datos (--sin-procesos, --dry-run)
+  resume         → Sinónimo de reanudar
+  estado         → Panel: contenedores, jobs, checkpoints, procesos, topics y qué hacer ahora
+  reset-pipeline → DESTRUCTIVO: borra topics, checkpoints y cadena y reinicia de cero (pide SI; --yes)
+  procesos-parar → Detiene procesos en background (procesos-parar bridge | todos)
   aliases        → Muestra esta ayuda
 "'
 # === fin ILERNA PAC DES helpers ===
@@ -397,5 +314,8 @@ echo    "║  ⚪ Documentación     → http://localhost:8001       ║"
 echo    "║  ⚪ Jupyter           → http://localhost:8888       ║"
 echo "╚══════════════════════════════════════════════════════╝"
 echo ""
-echo "    Aliases disponibles: sim | bridge | rustfs-writer | rustfs-status | rustfs-log | compact | s3 | s3web | dps | dc | api | ui | docs | nb | flink-run | flink-list | flink-jobs | flink-restart | mqtt-sub | prom-targets | verify | aliases"
+if pl_is_initialized; then
+  echo "    Tras parar/reanudar el Codespace: la reanudación es automática (log: .state/reanudar.log). Comprueba con: estado"
+fi
+echo "    Aliases disponibles: reanudar | estado | reset-pipeline | sim | bridge | rustfs-writer | rustfs-status | rustfs-log | compact | s3 | s3web | dps | dc | api | ui | docs | nb | flink-run | flink-list | flink-jobs | flink-restart | mqtt-sub | prom-targets | verify | aliases"
 echo ""

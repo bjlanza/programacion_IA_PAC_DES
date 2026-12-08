@@ -14,6 +14,11 @@ Algoritmo Hash-Chain:
   · Flink mantiene el ÚLTIMO hash válido por device_id como estado.
   · Si hash_recibido ≠ SHA256(content + prev_hash_en_flink) → TAMPERING detectado.
 
+Checkpoints (reanudar tras parar el Codespace):
+  · Los operadores llevan uid() estable; el estado y los offsets de Kafka se guardan cada 30 s
+    (configuración en FLINK_PROPERTIES del docker-compose) y `reanudar` restaura con `flink run -s`.
+  · Los KafkaSink son AT_LEAST_ONCE: tras restaurar puede haber mensajes duplicados en los topics.
+
 Estado Flink:
   · Keyed por device_id → ValueState[str] con el último hash válido.
   · Estado inicializado con GENESIS_HASH ("0"*64) para el primer mensaje.
@@ -189,7 +194,9 @@ def main():
             .build()
         )
 
-    stream = env.from_source(source, WatermarkStrategy.no_watermarks(), "Kafka Source")
+    # uid() fija un identificador estable por operador: es lo que permite restaurar el estado
+    # (ValueState del verificador y offsets de Kafka) desde un checkpoint tras reanudar el Codespace.
+    stream = env.from_source(source, WatermarkStrategy.no_watermarks(), "Kafka Source").uid("hash-kafka-source")
 
     # Keyear por device_id para que el estado sea independiente por máquina
     # El campo device_id está dentro del JSON, así que lo extraemos primero
@@ -201,17 +208,17 @@ def main():
     tagged_stream = keyed.process(
         HashChainVerifier(),
         Types.TUPLE([Types.STRING(), Types.STRING()])
-    )
+    ).uid("hash-chain-verifier")
 
     # Stream principal → sensors_verified
-    tagged_stream.filter(lambda t: t[0] == "ok") \
-                 .map(lambda t: t[1], Types.STRING()) \
-                 .sink_to(_kafka_sink(KAFKA_VERIFIED))
+    tagged_stream.filter(lambda t: t[0] == "ok").uid("hash-filter-ok") \
+                 .map(lambda t: t[1], Types.STRING()).uid("hash-map-ok") \
+                 .sink_to(_kafka_sink(KAFKA_VERIFIED)).uid("hash-sink-verified")
 
     # DLQ → sensors_invalid
-    tagged_stream.filter(lambda t: t[0] == "dlq") \
-                 .map(lambda t: t[1], Types.STRING()) \
-                 .sink_to(_kafka_sink(KAFKA_DLQ))
+    tagged_stream.filter(lambda t: t[0] == "dlq").uid("hash-filter-dlq") \
+                 .map(lambda t: t[1], Types.STRING()).uid("hash-map-dlq") \
+                 .sink_to(_kafka_sink(KAFKA_DLQ)).uid("hash-sink-dlq")
 
     log.info("Hash verifier: %s → %s (DLQ: %s)", KAFKA_INPUT, KAFKA_VERIFIED, KAFKA_DLQ)
     env.execute("sensor-hash-chain-verifier")

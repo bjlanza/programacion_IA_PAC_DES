@@ -121,6 +121,9 @@ Sistema de telemetría IoT con procesamiento en tiempo real para monitorización
 │   ├── devcontainer.json           # Configuración GitHub Codespaces
 │   ├── start.sh                    # postStartCommand: levanta Docker y espera healthy
 │   ├── init_pipeline.sh            # MANUAL: topics, bucket RustFS, jobs Flink, herramientas S3, aliases
+│   ├── resume_pipeline.sh          # `reanudar`: reanuda jobs (desde checkpoint) y procesos sin borrar datos
+│   ├── estado_pipeline.sh          # `estado`: panel de estado del pipeline
+│   ├── pipeline_lib.sh             # Funciones compartidas (jobs, checkpoints, procesos, .state/)
 │   ├── setup_s3_cli.sh             # AWS CLI v2 + perfil "rustfs" + función `s3` (no bloqueante)
 │   └── s3web.sh                    # Cliente web S3 s3manager en :19002 (docker run, no bloqueante)
 │
@@ -184,6 +187,9 @@ Sistema de telemetría IoT con procesamiento en tiempo real para monitorización
     ├── 03_debug_guide.md               # Guía de depuración
     ├── 04_preguntas_teoria.md          # Preguntas y respuestas de teoría (examen)
     ├── 05_ejercicios_practicos.md      # Ejercicios prácticos
+    ├── 06_retos_basicos.md             # Tareas y preguntas básicas
+    ├── 07_retos_intermedios.md         # Tareas y preguntas intermedias
+    ├── 08_retos_avanzados.md           # Tareas y preguntas avanzadas
     └── 05_grafana_endpoints.md         # Endpoints Redpanda/Flink/FastAPI para Grafana
 ```
 
@@ -231,8 +237,10 @@ Esto:
 
 ### 3. Arrancar el pipeline completo
 
-> **Importante:** `init_pipeline.sh` **purga y recrea los topics** cada vez que se ejecuta (se pierden
-> los mensajes y se reinicia la hash-chain). Ejecútalo una vez por sesión.
+> **Importante:** la primera ejecución de `init_pipeline.sh` **purga y recrea los topics** (se pierden
+> los mensajes y se reinicia la hash-chain). Si el pipeline ya estaba inicializado, el script te
+> pregunta: Enter reanuda sin borrar nada y solo `reset` (más confirmar con `SI`) empieza de cero.
+> Para volver a trabajar tras parar el Codespace usa `reanudar` (ver más abajo).
 >
 > `init_pipeline.sh` ya arranca el `rustfs-writer` automáticamente y espera
 > a que los 3 jobs Flink estén `RUNNING`. **No arranques `sim` hasta que el script confirme
@@ -268,6 +276,27 @@ mqtt-sub
 > Escribe archivos JSON a RustFS cada 60s — espera ~1 min para ver el primer archivo.
 
 En ~30 segundos empezarán a llegar datos a Redpanda y desde ahí Flink los procesará hacia InfluxDB y RustFS.
+
+### Parar y reanudar el Codespace
+
+Al parar el Codespace los contenedores se reinician solos y los **volúmenes persisten**
+(Redpanda, InfluxDB, RustFS, Grafana y los **checkpoints de Flink**), pero los procesos Python
+lanzados con `nohup` mueren. Flink guarda un checkpoint cada 30 s (estado del hash verifier +
+offsets de Kafka) en el volumen `flink-checkpoints`, y la cadena de hashes del simulador vive en
+`.state/sim_chain_state.json` (carpeta `.state/`, ignorada por git).
+
+| Comando | Qué hace |
+|---|---|
+| `reanudar` (o `resume`) | Espera a la infraestructura, relanza los jobs Flink **desde su último checkpoint** y los procesos en background (`bridge`, `rustfs-writer`). No borra nada. Opciones: `--sin-procesos`, `--dry-run`. |
+| `estado` | Panel de una pantalla: contenedores, jobs y último checkpoint, procesos, mensajes por topic, lag y qué hacer ahora. |
+| `reset-pipeline` | **Destructivo**: borra topics, checkpoints y cadena y vuelve a inicializar. Pide escribir `SI` (`--yes` lo salta). |
+
+Si el pipeline ya estaba inicializado, `postStartCommand` ejecuta `reanudar` solo al arrancar el
+Codespace (log en `.state/reanudar.log`); comprueba con `estado` y después lanza `sim`.
+
+> **Duplicados:** los sinks Kafka de Flink son *at-least-once*. Al restaurar, los mensajes posteriores
+> al último checkpoint se reprocesan y pueden aparecer repetidos en `sensors_clean`/`sensors_verified`.
+> Es el comportamiento esperado (el exactly-once exigiría sinks transaccionales).
 
 ### 4. Verificar estado del pipeline
 

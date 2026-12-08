@@ -5,7 +5,7 @@
 # Qué hace: ajusta los permisos del socket Docker, levanta los contenedores con
 #           `docker compose up -d` (.devcontainer/docker-compose.yml) y espera hasta
 #           180 s a que los servicios críticos estén healthy; al final lista el estado
-#           y recuerda ejecutar init_pipeline.sh.
+#           y recuerda ejecutar init_pipeline.sh (o avisa de que la reanudación es automática).
 # Uso:      bash .devcontainer/start.sh   (lo lanza automáticamente postStartCommand
 #           de devcontainer.json; ejecutar desde la raíz del repo)
 # Variables: ninguna (el timeout y el fichero compose están fijados en el script)
@@ -107,7 +107,13 @@ docker ps --filter "label=com.docker.compose.project" --format "table {{.Names}}
 echo ""
 echo -e "${GREEN}✅ Infraestructura lista.${NC}"
 echo ""
-echo "    Ejecuta el siguiente comando para inicializar el pipeline:"
-echo ""
-echo "    source .devcontainer/init_pipeline.sh"
+if [[ -f .state/pipeline_inicializado ]]; then
+  echo "    El pipeline ya estaba inicializado: postStartCommand lo reanuda solo (sin borrar datos)."
+  echo "    Sigue el progreso con:  tail -f .state/reanudar.log   y comprueba con:  estado"
+  echo "    (reanudación manual: reanudar · empezar de cero: reset-pipeline)"
+else
+  echo "    Ejecuta el siguiente comando para inicializar el pipeline:"
+  echo ""
+  echo "    source .devcontainer/init_pipeline.sh"
+fi
 echo ""

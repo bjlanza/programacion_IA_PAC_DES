@@ -343,7 +343,7 @@ Docker encapsula cada servicio en un contenedor con sus dependencias, garantizan
 
 Red interna `ilerna_ia_big_data`: todos los servicios se comunican por nombre de hostname (`mosquitto`, `redpanda`, `influxdb`, `rustfs`, `jobmanager`, `workspace`). Los puertos externos en rango `10000+` evitan conflictos con servicios del host en Codespaces.
 
-Volúmenes nombrados para persistencia: `redpanda-data`, `influxdb-data`, `rustfs-data`, `grafana-data`. Los datos sobreviven a reinicios de contenedores pero se pierden con `docker volume prune`.
+Volúmenes nombrados para persistencia: `redpanda-data`, `influxdb-data`, `rustfs-data`, `grafana-data`, `prometheus-data` y `flink-checkpoints` (checkpoints de Flink, montado en `/opt/flink/checkpoints` del jobmanager y el taskmanager). Los datos sobreviven a reinicios de contenedores pero se pierden con `docker volume prune`.
 
 Healthchecks: cada servicio crítico tiene un `healthcheck` configurado. Docker Compose usa `depends_on: condition: service_healthy` para arrancar servicios en el orden correcto (por ejemplo, Flink espera a que Redpanda esté healthy antes de lanzar jobs).
 
@@ -389,7 +389,7 @@ Si cualquier mensaje intermedio se modifica, su hash recalculado difiere del que
 
 **Autodetección de puertos en Codespaces**: Configurado `"autoForwardPorts": false` en `devcontainer.json`. Solo se exponen los puertos declarados explícitamente en `forwardPorts`.
 
-**Persistencia de datos**: Volúmenes Docker nombrados para Redpanda, InfluxDB, RustFS y Grafana. Los datos sobreviven reinicios de contenedores pero se pierden si se ejecuta `docker volume prune`.
+**Persistencia de datos**: Volúmenes Docker nombrados para Redpanda, InfluxDB, RustFS, Grafana, Prometheus y los checkpoints de Flink (`flink-checkpoints`). Los datos sobreviven reinicios de contenedores pero se pierden si se ejecuta `docker volume prune`.
 
 **Flink y Python**: El contenedor `flink:1.18.1-java17` necesita Python 3 y el JAR Kafka SQL Connector para ejecutar jobs PyFlink. `Dockerfile.jobmanager` pre-instala ambos, además de extraer `pyflink.zip` para que los UDFs Python puedan ejecutarse desde el TaskManager.
 

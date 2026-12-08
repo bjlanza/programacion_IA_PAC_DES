@@ -251,6 +251,12 @@ Cada mensaje lleva un campo `hash` calculado como `SHA256(hash_anterior + payloa
 
 ---
 
+**Al parar y reanudar el Codespace, ¿cómo recupera Flink su estado y qué garantía de entrega ofrece este pipeline? ¿Por qué aparecen duplicados?**
+
+Cada 30 s Flink toma un *checkpoint* (estado de los operadores, como el `ValueState` del hash verifier, más los offsets de Kafka) y lo guarda en el volumen `flink-checkpoints`. `reanudar` relanza cada job con `flink run -s <checkpoint>`: el estado se restaura y Kafka se relee desde el offset guardado. Los `KafkaSink` están en `AT_LEAST_ONCE`: lo procesado entre el último checkpoint y la parada se reprocesa y se vuelve a escribir, así que puede haber **duplicados** (nunca pérdidas). *Exactly-once* exigiría sinks transaccionales (`DeliveryGuarantee.EXACTLY_ONCE` con transacciones Kafka y consumidores `read_committed`), a costa de más latencia y complejidad.
+
+---
+
 **¿Por qué el TaskManager de Flink puede caerse en Codespaces?**
 
 Codespaces de 2 cores / 8GB RAM ejecuta simultáneamente: jobmanager (560MB), taskmanager (400MB), workspace (2GB+), redpanda, influxdb, rustfs, grafana... Con memoria justa, el sistema puede OOM-killar el TaskManager. Cada job PyFlink lanza procesos Python UDF adicionales. Con 3 jobs (en lugar de 4) la presión de memoria es menor. La solución cuando caen es ejecutar `flink-restart` para relanzar los jobs tras el reinicio automático del TaskManager.

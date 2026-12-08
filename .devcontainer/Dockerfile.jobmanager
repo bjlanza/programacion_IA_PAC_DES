@@ -35,3 +35,8 @@ RUN mkdir -p /opt/flink/plugins/metrics-prometheus \
          cp /opt/flink/opt/flink-metrics-prometheus-*.jar /opt/flink/plugins/metrics-prometheus/ \
          || { echo "ERROR: no se encuentra flink-metrics-prometheus-*.jar" >&2; exit 1; }; \
        fi
+
+# Directorio de checkpoints de Flink (volumen nombrado flink-checkpoints, ver docker-compose.yml).
+# Se crea aquí con dueño flink:flink: un volumen nombrado nuevo hereda propietario y permisos
+# del directorio de la imagen, así el usuario flink puede escribir en él.
+RUN mkdir -p /opt/flink/checkpoints && chown flink:flink /opt/flink/checkpoints

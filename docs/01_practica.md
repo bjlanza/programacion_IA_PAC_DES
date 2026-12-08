@@ -97,6 +97,9 @@ A continuación inicializa el pipeline (topics, bucket, jobs Flink):
 source .devcontainer/init_pipeline.sh
 ```
 
+> Esto es solo la **primera vez**. Si paras y reanudas el Codespace no hace falta repetirlo: el pipeline
+> se reanuda solo (o lanza `reanudar`; `estado` muestra cómo va). `reset-pipeline` empieza de cero.
+
 Para verificar que todo está healthy:
 
 ```bash

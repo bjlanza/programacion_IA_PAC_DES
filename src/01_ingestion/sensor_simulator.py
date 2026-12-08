@@ -60,11 +60,11 @@ Uso:
 
 Variables de entorno:
   MQTT_HOST (mosquitto), MQTT_PORT (1883), MQTT_TOPIC (sensors/telemetry),
-  SIM_CHAIN_STATE (/tmp/sim_chain_state.json), SIM_SEED (semilla), LOG_LEVEL (INFO).
+  SIM_CHAIN_STATE (<raíz del repo>/.state/sim_chain_state.json), SIM_SEED (semilla), LOG_LEVEL (INFO).
 
 Persistencia de la cadena:
   El último hash de cada dispositivo se guarda en un JSON (env SIM_CHAIN_STATE,
-  por defecto /tmp/sim_chain_state.json). Así, si solo se reinicia el simulador,
+  por defecto <raíz del repo>/.state/sim_chain_state.json). Así, si solo se reinicia el simulador,
   la cadena continúa donde se quedó y Flink (que conserva su estado) sigue
   aceptando los mensajes. Tras purgar los topics/estado de Flink hay que usar
   --reset-chain para que ambos vuelvan a empezar desde GENESIS.
@@ -135,7 +135,9 @@ CLAMP_C = (-45.0, 195.0)
 
 GENESIS_HASH = "0" * 64   # hash inicial de la cadena (bloque génesis)
 """Valor de ``prev_hash`` del primer mensaje de cada dispositivo (64 ceros)."""
-CHAIN_STATE_FILE = os.getenv("SIM_CHAIN_STATE", "/tmp/sim_chain_state.json")
+CHAIN_STATE_FILE = os.getenv("SIM_CHAIN_STATE") or os.path.normpath(
+    os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".state", "sim_chain_state.json")
+)
 """Ruta del JSON donde se persiste el último hash por dispositivo."""
 
 _running = True
@@ -233,6 +235,7 @@ def save_chain_state(path: str | None = None) -> None:
     path = path or CHAIN_STATE_FILE
     tmp = path + ".tmp"
     try:
+        os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(_chain_state, f)
         os.replace(tmp, path)

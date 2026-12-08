@@ -146,6 +146,9 @@ python src/01_ingestion/mqtt_to_redpanda_bridge.py
 # 3. Jobs Flink (desde el jobmanager)
 flink-restart
 
+# 3b. Tras parar/reanudar el Codespace (no borra datos)
+# alias: reanudar (o resume)  ·  panel: estado  ·  de cero: reset-pipeline
+
 # 4. Cold path: Kafka → RustFS (ya lo arranca init_pipeline.sh)
 python src/03_storage/kafka_to_rustfs.py
 # alias: rustfs-writer   ·  estado: rustfs-status  ·  log: rustfs-log
