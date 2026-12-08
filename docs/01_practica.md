@@ -202,6 +202,25 @@ streamlit run src/05_ui/app.py --server.port 8501
 > # alias: rustfs-writer
 > ```
 
+#### Modelo de datos del simulador
+
+El simulador genera series con comportamiento físico creíble (sin cambiar el esquema del mensaje ni el hash-chaining):
+
+- **Curva propia por máquina**: `base + deriva + amplitud·sin(2π·t/periodo + fase)`, con periodo (90-300 s) y fase distintos, de modo que las máquinas no se mueven sincronizadas.
+- **Unidad fija por máquina**: 001 C, 002 F, 003 K, 004 C, 005 F (Flink sigue convirtiendo las tres).
+- **Ruido con inercia (AR(1))**: lecturas consecutivas correlacionadas, más una deriva lenta acotada a ±3 °C.
+- **Estados**: `produccion`, `parada` (la temperatura decae a ~22 °C) y `arranque` (vuelve a calentar hasta su curva).
+- **Episodios de anomalía** (lecturas válidas que la IA debe detectar): `sobrecalentamiento`, `sensor_congelado`, `picos` y `oscilacion`.
+- `machine-004` supera 80 °C de forma recurrente (genera alertas); el resto solo durante un sobrecalentamiento.
+
+Opciones nuevas: `--seed N` (o variable `SIM_SEED`) repite exactamente la misma simulación y `--anomaly-rate R` (defecto 0.02) fija la probabilidad de episodio por máquina y ronda. Si no das semilla, se elige una al azar y se muestra en el log de arranque.
+
+Cada episodio se anota en el log del simulador al empezar y al terminar (no viaja en el mensaje), p. ej. `EPISODIO inicio | machine-004 | sobrecalentamiento | duración prevista ~120s`. Compara esas horas con la gráfica de Grafana o con la pestaña **IA Anomalías** del dashboard para comprobar que el modelo marca esos intervalos.
+
+```bash
+python src/01_ingestion/sensor_simulator.py --seed 7 --anomaly-rate 0.05
+```
+
 ### Paso 6 — Entrenar el modelo de IA
 
 > **El entrenamiento es manual.** El modelo IsolationForest no se entrena

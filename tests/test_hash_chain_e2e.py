@@ -11,7 +11,6 @@ import importlib
 import importlib.util
 import json
 import os
-import random
 import sys
 import types
 
@@ -72,12 +71,12 @@ def _simular(n, fault_rate, machines):
     estado_flink = {}
     verificados, dlq = [], []
     idx = 0
-    for _ in range(n):
+    for ronda in range(n):
         for m in machines:
-            if random.random() < fault_rate:
+            if sim._rng.random() < fault_rate:
                 raw = sim.generate_fault(m)
             else:
-                raw = json.dumps(sim.generate_reading(m, 0.0))
+                raw = json.dumps(sim.generate_reading(m, 2.0 * ronda))
             msg = _bridge(raw)
             if msg is None:
                 continue
@@ -92,7 +91,7 @@ def _simular(n, fault_rate, machines):
 
 
 def test_cadena_sobrevive_a_fallos_rechazados_por_el_bridge():
-    random.seed(42)
+    sim.configure(seed=42)
     machines = list(sim.MACHINE_PROFILES)[:5]
     verificados, dlq, total = _simular(400, 0.1, machines)   # ~2000 mensajes
     print(f"verificados={len(verificados)} dlq={len(dlq)} total={total}")
@@ -107,25 +106,26 @@ def test_cadena_sobrevive_a_fallos_rechazados_por_el_bridge():
 
 
 def test_fallos_rechazados_no_avanzan_la_cadena(monkeypatch):
+    sim.configure(seed=3)
     sim._chain_state.clear()
     sim._chain_state["machine-001"] = "abc"
     for tipo in ("missing_field", "bad_unit"):
-        monkeypatch.setattr(random, "choice", lambda _l, t=tipo: t)
+        monkeypatch.setattr(sim._rng, "choice", lambda _l, t=tipo: t)
         raw = sim.generate_fault("machine-001")
         assert _bridge(raw) is None
         assert sim._chain_state["machine-001"] == "abc"
-    monkeypatch.setattr(random, "choice", lambda _l: "extreme_temp")
+    monkeypatch.setattr(sim._rng, "choice", lambda _l: "extreme_temp")
     sim.generate_fault("machine-001")
     assert sim._chain_state["machine-001"] != "abc"
 
 
 def test_persistencia_de_la_cadena(tmp_path):
     ruta = str(tmp_path / "estado.json")
-    random.seed(1)
+    sim.configure(seed=1)
     sim._chain_state.clear()
     estado_flink = {}
-    for _ in range(5):
-        msg = _bridge(json.dumps(sim.generate_reading("machine-002", 0.0)))
+    for i in range(5):
+        msg = _bridge(json.dumps(sim.generate_reading("machine-002", 2.0 * i)))
         assert verify_message(msg, estado_flink.get("machine-002", GENESIS_HASH))[0]
         estado_flink["machine-002"] = msg["hash"]
     sim.save_chain_state(ruta)
@@ -133,7 +133,7 @@ def test_persistencia_de_la_cadena(tmp_path):
     # "Reinicio" del simulador: estado en memoria vacío, se recarga del fichero
     sim._chain_state.clear()
     sim._chain_state.update(sim.load_chain_state(ruta))
-    msg = _bridge(json.dumps(sim.generate_reading("machine-002", 0.0)))
+    msg = _bridge(json.dumps(sim.generate_reading("machine-002", 10.0)))
     assert verify_message(msg, estado_flink["machine-002"])[0]
 
     # Reset: sin fichero se vuelve a GENESIS

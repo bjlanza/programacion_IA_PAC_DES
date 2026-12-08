@@ -126,7 +126,7 @@ Sistema de telemetría IoT con procesamiento en tiempo real para monitorización
 │
 ├── src/
 │   ├── 01_ingestion/
-│   │   ├── sensor_simulator.py         # Simula 5 máquinas (C/F/K, fault_rate, hash-chain)
+│   │   ├── sensor_simulator.py         # Simula 5 máquinas (C/F/K, AR(1), paradas, episodios, --seed, fault_rate, hash-chain)
 │   │   └── mqtt_to_redpanda_bridge.py  # Hito 1: MQTT → Redpanda, validación + idempotencia
 │   ├── processing/
 │   │   ├── hash_chain.py               # Lógica SHA256 hash-chain compartida
@@ -247,7 +247,8 @@ bridge
 # Terminal 2 — Simulador de sensores con hash-chaining
 # ⚠️  Solo arrancar después de que init_pipeline.sh haya confirmado los 3 jobs RUNNING
 sim
-# equivale a: python src/01_ingestion/sensor_simulator.py
+# equivale a: python src/01_ingestion/sensor_simulator.py --machines 5 --fault-rate 0.1
+# opciones útiles: --seed N (repetible), --anomaly-rate R (episodios de anomalía para la pestaña IA)
 
 # Terminal 3 — FastAPI REST + modelo IA
 api

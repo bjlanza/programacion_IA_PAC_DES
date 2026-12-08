@@ -767,6 +767,25 @@ def machines_summary():
 ```
 </details>
 
+### Ejercicio 8.4 — Localizar un episodio de anomalía del simulador
+
+Arranca el simulador con una semilla fija y una tasa de anomalías alta:
+
+```bash
+python src/01_ingestion/sensor_simulator.py --seed 7 --anomaly-rate 0.05 2>&1 | tee /tmp/sim.log
+```
+
+1. Espera unos minutos y localiza en el log una línea `EPISODIO inicio ... sobrecalentamiento` (anota máquina y hora).
+2. Encuentra ese intervalo en Grafana (`avg_temp_c` de esa máquina). ¿Cuánto sube la temperatura y cuánto tarda en recuperarse?
+3. Entrena el modelo en la pestaña **IA Anomalías** y comprueba si marca el intervalo como anómalo. ¿Detecta igual un `sensor_congelado`? ¿Por qué?
+4. Repite con la misma semilla y comprueba que la secuencia de episodios se repite.
+
+<details>
+<summary>Pista</summary>
+
+El sobrecalentamiento es una rampa de +15 a +30 °C durante 1-3 min; el sensor congelado repite exactamente el mismo valor, por lo que un modelo basado en el valor instantáneo lo ve como "normal" (la varianza cae a cero, no el nivel).
+</details>
+
 ---
 
 ## Puntuación orientativa
