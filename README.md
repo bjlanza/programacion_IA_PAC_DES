@@ -75,6 +75,7 @@ Sistema de telemetría IoT con procesamiento en tiempo real para monitorización
 |------------------|----------------|--------------------------------|-----------------------------|
 | Mosquitto        | 11883          | Broker MQTT                    | anónimo                     |
 | Grafana          | 13000          | Dashboards                     | sin login (acceso anónimo)  |
+| Prometheus       | 19090          | Métricas de la infraestructura (retención 6 h) | —           |
 | FastAPI          | 8000          | API REST sensores + modelo IA  | —                           |
 | Redpanda Console | 18080          | UI de tópicos y mensajes       | —                           |
 | Flink JobManager | 18081          | Cluster Flink (REST + UI)      | —                           |
@@ -90,7 +91,7 @@ Sistema de telemetría IoT con procesamiento en tiempo real para monitorización
 > compatible con la API S3. Nombres actuales: servicio/hostname Docker `rustfs` (`S3_ENDPOINT=rustfs:9000`),
 > variables `S3_ENDPOINT`, `S3_ACCESS_KEY`, `S3_SECRET_KEY` y `S3_BUCKET`, cliente Python **boto3**
 > (cualquier librería S3 sirve), script `kafka_to_rustfs.py`, log `/tmp/rustfs_writer.log` y consumer
-> group de Kafka `py-rustfs-writer`. Alias de desarrollo: `rustfs-writer`, `rustfs-status`, `rustfs-log`.
+> group de Kafka `py-rustfs-writer`. Alias de desarrollo: `rustfs-writer`, `rustfs-status`, `rustfs-log`, `compact` (capa batch: compacta el NDJSON a Parquet en `s3://datalake/parquet/`).
 > Comprobar que responde: `python -c "import urllib.request;print(urllib.request.urlopen('http://rustfs:9000/health').status)"`.
 > La imagen no incluye el cliente `mc`.
 >
@@ -314,6 +315,7 @@ Desde la pestaña **Ports** de Codespaces:
 | Streamlit         | 8501  | Dashboard principal            |
 | FastAPI docs      | 8000  | API interactiva (`/docs`)      |
 | Grafana           | 13000  | Dashboards (sin login)         |
+| Prometheus        | 19090  | Métricas (`/targets` y dashboard "Salud del pipeline" en Grafana; alias `prom-targets`) |
 | Flink UI          | 18081  | Jobs y métricas Flink          |
 | Redpanda Console  | 18080  | Topics Kafka y mensajes        |
 | JupyterLab        | 8888  | Notebooks de análisis          |
@@ -551,6 +553,31 @@ c.close()
 
 Los scripts Python usan **hostnames internos Docker** por defecto (red `ilerna_ia_big_data`).
 Sobrescribir con variables de entorno si se ejecutan fuera del devcontainer.
+
+### Credenciales y fichero `.devcontainer/.env`
+
+Todas las credenciales y la configuración del stack viven en **un único fichero**,
+[`.devcontainer/.env.example`](.devcontainer/.env.example) (versionado; son credenciales de
+demostración de un entorno local de prácticas). `docker-compose.yml` y `devcontainer.json` no
+contienen ninguna contraseña ni token: usan `${VARIABLE}` y `env_file`.
+
+- Al abrir el Codespace, `initializeCommand` copia `.env.example` a `.devcontainer/.env` si no existe
+  (git lo ignora). No hay que hacer nada a mano.
+- Para usar otras credenciales: edita `.devcontainer/.env` y ejecuta **Dev Containers: Rebuild Container**.
+  InfluxDB y Grafana guardan usuario, contraseña y token en su volumen la primera vez que arrancan; para
+  que el cambio se aplique borra los volúmenes (`dc down -v`) o cámbialo desde su interfaz.
+- Fuera de Docker (en tu máquina) copia el fichero tú mismo: `cp .devcontainer/.env.example .devcontainer/.env`.
+- Los valores por defecto que siguen apareciendo en el código Python y en los ejemplos de la documentación
+  coinciden con los del `.env.example`, y solo sirven de respaldo si la variable no está definida.
+
+### Métricas con Prometheus
+
+El servicio `prometheus` (puerto 19090) recoge cada 15 s las métricas de Redpanda (`:9644/public_metrics`),
+Flink (reporter en `:9249` de JobManager y TaskManager), InfluxDB, Grafana y la API FastAPI (`/metrics`, solo
+con la API arrancada). Se guardan 6 h (máx. 512 MB). Grafana trae el datasource `Prometheus` y el dashboard
+**Salud del pipeline**. Estado de los targets: `prom-targets` o http://localhost:19090/targets.
+RustFS, Mosquitto y las métricas por contenedor (cAdvisor) no están incluidos; ver `docs/02_ficha_tecnica.md`.
+Tras actualizar el repositorio hay que ejecutar **Rebuild Container** (la imagen de Flink cambia y se añade un servicio).
 
 | Variable          | Default (interno Docker)    | Descripción                      |
 |-------------------|-----------------------------|----------------------------------|

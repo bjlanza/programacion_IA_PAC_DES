@@ -1,5 +1,6 @@
 {
   "name": "ILERNA - Programación IA - PAC DES",
+  "initializeCommand": "[ -f .devcontainer/.env ] || cp .devcontainer/.env.example .devcontainer/.env",
   "dockerComposeFile": "docker-compose.yml",
   "service": "workspace",
   "workspaceFolder": "/workspaces/${localWorkspaceFolderBasename}",
@@ -32,23 +33,7 @@
     "UV_LINK_MODE": "copy",
     "UV_PYTHON_DOWNLOADS": "never",
     "VIRTUAL_ENV": "${containerWorkspaceFolder}/.venv",
-    "PATH": "${containerWorkspaceFolder}/.venv/bin:${containerEnv:PATH}",
-    "MQTT_HOST": "mosquitto",
-    "MQTT_PORT": "1883",
-    "MQTT_TOPIC": "sensors/telemetry",
-    "KAFKA_BROKER": "redpanda:29092",
-    "KAFKA_BOOTSTRAP": "redpanda:29092",
-    "INFLUX_URL": "http://influxdb:8086",
-    "INFLUX_TOKEN": "supersecrettoken",
-    "INFLUX_ORG": "ilerna",
-    "INFLUX_BUCKET": "sensores",
-    "S3_ENDPOINT": "rustfs:9000",
-    "S3_ACCESS_KEY": "admin",
-    "S3_SECRET_KEY": "Ilerna_Programaci0n",
-    "S3_BUCKET": "datalake",
-    "FASTAPI_URL": "http://localhost:8000",
-    "FLINK_URL": "http://jobmanager:8081",
-    "ALERT_THRESHOLD": "80.0"
+    "PATH": "${containerWorkspaceFolder}/.venv/bin:${containerEnv:PATH}"
   },
   "hostRequirements": {
     "cpus": 4,
@@ -66,6 +51,7 @@
     19001,
     19002,
     13000,
+    19090,
     8000,
     8501,
     8888
@@ -82,6 +68,10 @@
     "13000": {
       "label": "Grafana (Dashboards)",
       "onAutoForward": "notify"
+    },
+    "19090": {
+      "label": "Prometheus (Métricas)",
+      "onAutoForward": "silent"
     },
     "8888": {
       "label": "Jupyter",

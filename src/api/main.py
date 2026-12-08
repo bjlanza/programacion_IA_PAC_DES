@@ -11,6 +11,7 @@ Endpoints:
   POST /machines/publish            → Publica lectura manual vía MQTT
   POST /model/train                 → Entrena el modelo ML con datos de InfluxDB
   GET  /model/status                → Estado del modelo ML
+  GET  /metrics                     → Métricas en formato Prometheus (scrape de Prometheus)
 
 Uso:
   uvicorn src.api.main:app --host 0.0.0.0 --port 8000 --reload
@@ -23,9 +24,10 @@ from datetime import datetime, timezone
 from typing import Optional
 
 import paho.mqtt.client as mqtt
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from influxdb_client import InfluxDBClient
+from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_latest
 from pydantic import BaseModel
 
 from .anomaly_model import detector
@@ -58,6 +60,40 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# ── Métricas Prometheus ───────────────────────────────────────
+# Se usa la ruta de la plantilla (/machines/{device_id}) y no la URL real para
+# no crear una serie temporal nueva por cada dispositivo (cardinalidad acotada).
+HTTP_REQUESTS = Counter(
+    "api_http_requests_total", "Peticiones HTTP atendidas por la API",
+    ["method", "path", "status"],
+)
+HTTP_LATENCY = Histogram(
+    "api_http_request_duration_seconds", "Latencia de las peticiones HTTP",
+    ["method", "path"],
+)
+MQTT_PUBLISHED = Counter(
+    "api_mqtt_published_total", "Lecturas publicadas en MQTT desde POST /machines/publish",
+)
+
+
+@app.middleware("http")
+async def medir_peticiones(request: Request, call_next):
+    inicio = time.perf_counter()
+    response = await call_next(request)
+    ruta = request.scope.get("route")
+    path = getattr(ruta, "path", "desconocida")
+    if path != "/metrics":
+        HTTP_REQUESTS.labels(request.method, path, str(response.status_code)).inc()
+        HTTP_LATENCY.labels(request.method, path).observe(time.perf_counter() - inicio)
+    return response
+
+
+@app.get("/metrics", include_in_schema=False)
+def metrics():
+    """Métricas en formato de texto Prometheus (las recoge el servicio `prometheus`)."""
+    return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
+
 
 from fastapi.responses import HTMLResponse
 
@@ -388,6 +424,7 @@ def publish_reading(reading: MachineReading):
         if result.rc != mqtt.MQTT_ERR_SUCCESS:
             raise HTTPException(status_code=503, detail=f"Error MQTT rc={result.rc}")
 
+        MQTT_PUBLISHED.inc()
         return {"status": "published", "topic": MQTT_TOPIC, "payload": payload}
     except HTTPException:
         raise

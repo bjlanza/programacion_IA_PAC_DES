@@ -46,3 +46,6 @@ htmlcov/
 
 # Claude Code
 .claude/
+
+# Credenciales del stack (copia local generada desde .devcontainer/.env.example)
+.devcontainer/.env

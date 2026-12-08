@@ -25,3 +25,13 @@ RUN cd /opt/flink/opt/python \
     && chmod +x pyflink_pkg/pyflink/bin/pyflink-udf-runner.sh
 
 ENV PYTHONPATH=/opt/flink/opt/python/pyflink_pkg
+
+# Reporter de métricas Prometheus de Flink (puerto 9249, activado con
+# metrics.reporter.prom.* en FLINK_PROPERTIES de docker-compose.yml).
+# La imagen oficial suele traerlo ya en plugins/metrics-prometheus; si no, se copia
+# desde opt/. Si no aparece en ningún sitio, el build falla con un mensaje claro.
+RUN mkdir -p /opt/flink/plugins/metrics-prometheus \
+    && if ! ls /opt/flink/plugins/metrics-prometheus/flink-metrics-prometheus-*.jar >/dev/null 2>&1; then \
+         cp /opt/flink/opt/flink-metrics-prometheus-*.jar /opt/flink/plugins/metrics-prometheus/ \
+         || { echo "ERROR: no se encuentra flink-metrics-prometheus-*.jar" >&2; exit 1; }; \
+       fi

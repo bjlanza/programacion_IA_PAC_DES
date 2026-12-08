@@ -178,6 +178,45 @@ def query_cold_path() -> pd.DataFrame:
         conn.close()
 
 
+@st.cache_data(ttl=120, show_spinner="Cargando datos históricos (Parquet) desde RustFS...")
+def query_cold_parquet() -> pd.DataFrame:
+    """Lee el cold path compactado a Parquet (compact_to_parquet.py).
+
+    Ficheros en: datalake/parquet/year=YYYY/month=MM/day=DD/data_N.parquet
+    Mismas columnas de salida que query_cold_path(); vacío si aún no se ha
+    ejecutado `compact`.
+    """
+    conn = duckdb.connect()
+    try:
+        _init_duckdb_s3(conn)
+        df = conn.execute(f"""
+            SELECT device_id,
+                   CAST(temperature_c AS DOUBLE) AS value,
+                   ts,
+                   CAST(year  AS VARCHAR) AS year,
+                   CAST(month AS VARCHAR) AS month,
+                   CAST(day   AS VARCHAR) AS day,
+                   CAST(hour  AS VARCHAR) AS hour
+            FROM read_parquet(
+                's3://{S3_BUCKET}/parquet/**/*.parquet',
+                hive_partitioning = true,
+                hive_types = {{'year': 'VARCHAR', 'month': 'VARCHAR', 'day': 'VARCHAR'}}
+            )
+            WHERE temperature_c IS NOT NULL
+              AND device_id IS NOT NULL
+            ORDER BY ts DESC NULLS LAST
+            LIMIT {LAMBDA_ROW_LIMIT}
+        """).df()
+        if not df.empty:
+            df["ts"] = pd.to_datetime(df["ts"], utc=True, errors="coerce")
+            df["source"] = "rustfs-parquet"
+        return df
+    except Exception:
+        return pd.DataFrame()
+    finally:
+        conn.close()
+
+
 def _normalizar_ts(df: pd.DataFrame) -> pd.DataFrame:
     """Copia del DataFrame con `ts` como datetime UTC real (no texto)."""
     df = df.copy()

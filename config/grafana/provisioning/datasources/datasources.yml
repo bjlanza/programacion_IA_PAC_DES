@@ -14,11 +14,22 @@ datasources:
     editable: true
     jsonData:
       version: Flux
-      organization: ilerna
-      defaultBucket: sensores
+      organization: ${INFLUX_ORG}
+      defaultBucket: ${INFLUX_BUCKET}
       tlsSkipVerify: true
     secureJsonData:
-      token: supersecrettoken
+      token: ${INFLUX_TOKEN}
+
+  - name: Prometheus
+    uid: prometheus
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: false
+    editable: true
+    jsonData:
+      httpMethod: POST
+      timeInterval: 15s
 
   - name: Infinity
     uid: infinity

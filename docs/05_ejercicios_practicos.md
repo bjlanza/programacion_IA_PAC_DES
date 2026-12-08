@@ -417,6 +417,10 @@ conn.close()
 ```
 </details>
 
+### Ejercicio 5.4 — NDJSON vs Parquet
+
+Ejecuta `compact` y compara ambos formatos con DuckDB: (a) suma el tamaño de los objetos bajo `clean/` y bajo `parquet/` (`s3 ls ... --recursive --summarize`), y (b) mide con `time.perf_counter()` la misma consulta (`AVG(temperature_c)` por `device_id`) usando `read_json('s3://datalake/clean/**/*.json', columns=...)` frente a `read_parquet('s3://datalake/parquet/**/*.parquet')`. Explica por qué Parquet ocupa menos y consulta más rápido (columnar, compresión, tipos, pushdown) y qué cambia si añades `WHERE day = '15'`.
+
 ---
 
 ## Bloque 6 — Normalización (código)

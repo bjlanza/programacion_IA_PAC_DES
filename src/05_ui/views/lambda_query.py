@@ -1,5 +1,7 @@
 """Pestaña 🗄️ Lambda Query: InfluxDB (hot) + RustFS (cold) vía DuckDB."""
 
+import time
+
 import duckdb
 import pandas as pd
 import plotly.express as px
@@ -12,6 +14,7 @@ from settings import (
 from datasources import (
     query_history,
     query_cold_path,
+    query_cold_parquet,
     query_lambda_federated,
     LAMBDA_ROW_LIMIT,
 )
@@ -36,11 +39,19 @@ def render() -> None:
         f"Cada fuente se limita a sus últimas {LAMBDA_ROW_LIMIT:,} filas."
     )
 
-    col1, col2 = st.columns(2)
+    col1, col2, col3 = st.columns(3)
     with col1:
         hist_range_l = st.slider("Datos InfluxDB (min)", 5, 480, 60, key="lambda_range")
     with col2:
+        formato = st.radio("Formato cold path", ["NDJSON", "Parquet"], horizontal=True, key="lambda_fmt")
+    with col3:
         run_lambda = st.button("🔗 Ejecutar Query Federada")
+
+    st.caption(
+        "NDJSON = ficheros de texto que escribe el streaming (un fichero por minuto). "
+        "Parquet = capa batch: columnar, comprimido y tipado; se genera con el alias `compact`, "
+        "así que está vacío hasta ejecutarlo."
+    )
 
     if run_lambda:
         with st.spinner("Consultando InfluxDB (hot path)..."):
@@ -48,8 +59,15 @@ def render() -> None:
             if not hot_df.empty:
                 hot_df = hot_df.rename(columns={"avg_temp_c": "value"})
 
-        with st.spinner("Consultando RustFS NDJSON (cold path)..."):
-            cold_df = query_cold_path()
+        with st.spinner(f"Consultando RustFS {formato} (cold path)..."):
+            t0 = time.perf_counter()
+            cold_df = query_cold_parquet() if formato == "Parquet" else query_cold_path()
+            ms_sel = (time.perf_counter() - t0) * 1000
+            # Resultado cacheado (ttl 120 s): el tiempo mide la lectura real solo en la primera llamada
+            st.caption(f"Lectura cold path ({formato}): {ms_sel:,.0f} ms")
+        if formato == "Parquet" and cold_df.empty:
+            st.info("No hay Parquet en RustFS todavía. Ejecuta `compact` en la terminal "
+                    "(compacta NDJSON → Parquet) y vuelve a lanzar la query.")
 
         hot_count  = len(hot_df)  if not hot_df.empty  else 0
         cold_count = len(cold_df) if not cold_df.empty else 0
@@ -120,7 +138,7 @@ def render() -> None:
                 y="value",
                 color="trace_key",
                 symbol="source",
-                title="Vista unificada Lambda: Hot (InfluxDB) + Cold (RustFS NDJSON)",
+                title=f"Vista unificada Lambda: Hot (InfluxDB) + Cold (RustFS {formato})",
                 labels={"ts_dt": "Tiempo", "value": "Temperatura media (°C)", "trace_key": "Fuente, device_id"},
                 template="plotly_white",
                 color_discrete_map=_color_map,
@@ -175,7 +193,7 @@ def render() -> None:
                     part_df.sort_values(["year", "month", "day", "hour"]),
                     x="particion",
                     y="registros",
-                    title="Registros NDJSON por partición hora (RustFS cold path)",
+                    title=f"Registros {formato} por partición hora (RustFS cold path)",
                     template="plotly_white",
                     color="registros",
                     color_continuous_scale="Blues",

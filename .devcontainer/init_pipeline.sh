@@ -298,6 +298,7 @@ alias bridge='python src/01_ingestion/mqtt_to_redpanda_bridge.py'
 alias rustfs-writer='python src/03_storage/kafka_to_rustfs.py'
 alias rustfs-status='pgrep -fa kafka_to_rustfs && tail -20 /tmp/rustfs_writer.log || echo "rustfs-writer NO está corriendo. Lanza: rustfs-writer &"'
 alias rustfs-log='tail -f /tmp/rustfs_writer.log'
+alias compact='python src/03_storage/compact_to_parquet.py'
 alias s3web='bash /workspaces/programacion_IA_PAC_DES/.devcontainer/s3web.sh'
 alias api='uvicorn src.api.main:app --host 0.0.0.0 --port 8000 --reload'
 alias ui='streamlit run src/05_ui/app.py --server.port 8501'
@@ -314,6 +315,14 @@ resources() {
 }
 alias mqtt-install='sudo apt-get update -qq && sudo apt-get install -y mosquitto-clients'
 alias mqtt-sub='mosquitto_sub -h mosquitto -p 1883 -t "sensors/telemetry" -v'
+prom-targets() {
+  # Resumen de los targets de Prometheus: estado (up/down), job y error si lo hay
+  curl -sf http://prometheus:9090/api/v1/targets | python -c "
+import sys, json
+for t in json.load(sys.stdin)['data']['activeTargets']:
+    print(f\"{t['health']:<5} {t['labels']['job']:<18} {t['scrapeUrl']}  {t['lastError']}\")
+" || echo "Prometheus no responde en prometheus:9090 (dc ps prometheus)"
+}
 alias verify='bash /workspaces/programacion_IA_PAC_DES/tests/verify_pipeline.sh'
 alias verify-db='python /workspaces/programacion_IA_PAC_DES/tests/test_databases.py'
 alias aliases='echo "
@@ -322,6 +331,7 @@ alias aliases='echo "
   rustfs-writer  → Cold path: kafka_to_rustfs.py (lanzar en background: rustfs-writer &)
   rustfs-status  → Verifica si rustfs-writer está corriendo + últimas líneas de log
   rustfs-log     → Sigue el log de rustfs-writer en tiempo real
+  compact        → Capa batch: compacta NDJSON → Parquet (compact [--day YYYY-MM-DD] [--dry-run]; ver con: s3 ls s3://datalake/parquet/ --recursive)
   s3             → AWS CLI contra RustFS (ej.: s3 ls s3://datalake/ --recursive)
   s3web          → Cliente web S3 en :19002 (s3web start|stop|status)
   dps            → Estado de los contenedores del compose (equivale a docker compose ps)
@@ -337,6 +347,7 @@ alias aliases='echo "
   flink-restart  → Relanza los 3 jobs Flink
   tm-health      → Restarts, OOM y recursos del TaskManager
   resources      → CPU, RAM, disco y stats de contenedores
+  prom-targets   → Estado de los targets de Prometheus (UI en :19090/targets)
   verify         → Verificación completa del pipeline
   mqtt-sub       → Suscribe a sensors/telemetry
   aliases        → Muestra esta ayuda
@@ -360,10 +371,11 @@ echo -e "║  ${YELLOW}🟡${NC} InfluxDB UI       → http://localhost:18086   
 echo -e "║  ${GREEN}🟢${NC} RustFS Console    → http://localhost:19001       ║"
 echo -e "║  ${GREEN}🟢${NC} S3 Web (lectura)  → http://localhost:19002       ║"
 echo -e "║  ${CYAN}🔵${NC} Grafana           → http://localhost:13000       ║"
+echo -e "║  ${CYAN}🔵${NC} Prometheus        → http://localhost:19090       ║"
 echo    "║  ⚪ FastAPI           → http://localhost:8000       ║"
 echo    "║  ⚪ Streamlit         → http://localhost:8501       ║"
 echo    "║  ⚪ Jupyter           → http://localhost:8888       ║"
 echo "╚══════════════════════════════════════════════════════╝"
 echo ""
-echo "    Aliases disponibles: sim | bridge | rustfs-writer | rustfs-status | rustfs-log | s3 | s3web | dps | dc | api | ui | nb | flink-run | flink-list | flink-jobs | flink-restart | mqtt-sub | verify | aliases"
+echo "    Aliases disponibles: sim | bridge | rustfs-writer | rustfs-status | rustfs-log | compact | s3 | s3web | dps | dc | api | ui | nb | flink-run | flink-list | flink-jobs | flink-restart | mqtt-sub | prom-targets | verify | aliases"
 echo ""

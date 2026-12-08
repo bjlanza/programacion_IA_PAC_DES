@@ -776,6 +776,19 @@ for o in objects[:5]:
 "
 ```
 
+#### Capa batch: compactación a Parquet
+
+El writer en streaming genera un fichero NDJSON pequeño por minuto: fácil de escribir, pero ineficiente de analizar (muchos ficheros, texto sin tipos, sin compresión). La **capa batch** de la arquitectura Lambda reescribe esos datos como **Parquet**: columnar (solo se lee la columna necesaria), comprimido con zstd, con tipos (`DOUBLE`, `TIMESTAMPTZ`) y particionado por `year/month/day` para que DuckDB haga *predicate pushdown*.
+
+```bash
+compact                       # compacta todos los días: clean/*.json -> parquet/
+compact --day 2026-03-15      # solo un día
+compact --dry-run             # muestra filas y ficheros sin escribir
+s3 ls s3://datalake/parquet/ --recursive    # comprobar el resultado
+```
+
+El script (`src/03_storage/compact_to_parquet.py`) imprime filas, ficheros y bytes antes/después con el ratio de compresión. Es idempotente: reejecutarlo reemplaza las particiones del día, no duplica filas. En la pestaña Lambda Query del dashboard puedes elegir "Formato cold path: Parquet" una vez ejecutado `compact`.
+
 ---
 
 ### A3 — IA Cloud: Detección de Anomalías con IsolationForest

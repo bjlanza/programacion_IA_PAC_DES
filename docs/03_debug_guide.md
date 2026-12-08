@@ -261,6 +261,35 @@ curl -s http://localhost:8000/alerts | python3 -m json.tool
 
 ---
 
+## 6b. Prometheus (métricas)
+
+### Ver el estado de todos los targets
+```bash
+prom-targets
+# up    redpanda   http://redpanda:9644/public_metrics
+# up    flink-jobmanager  http://jobmanager:9249/metrics ...
+```
+Equivale a abrir http://localhost:19090/targets. El job `fastapi` aparece `down` mientras no esté arrancada la API (alias `api`): es normal.
+
+### Un target está `down`
+```bash
+# ¿responde el endpoint desde el workspace?
+curl -s http://jobmanager:9249/metrics | head -3     # Flink (si falla: ¿se reconstruyó la imagen? Rebuild Container)
+curl -s http://redpanda:9644/public_metrics | head -3
+curl -s http://prometheus:9090/-/ready               # Prometheus listo
+docker logs $(docker ps -qf 'label=com.docker.compose.service=prometheus') 2>&1 | tail -20
+```
+
+### Consultar una métrica desde la terminal
+```bash
+curl -s 'http://prometheus:9090/api/v1/query?query=up' | python3 -m json.tool | head -30
+```
+Si el dashboard "Salud del pipeline" de Grafana muestra "No data" en un panel, pega su consulta en
+http://localhost:19090/graph: así se ve si falta la métrica o si solo falta tráfico (p. ej. Flink sin jobs en ejecución).
+El lag de consumo usa `redpanda_kafka_consumer_group_committed_offset`, que solo existe cuando algún grupo ha confirmado offsets.
+
+---
+
 ## 7. Flujo completo de diagnóstico
 
 Seguir este orden cuando el pipeline no funciona:

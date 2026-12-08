@@ -23,6 +23,7 @@
 | Analítica     | `streamlit`         | Python Framework        | **8501**      | 8501           | Dashboard: tiempo real, historial, alertas, Lambda Query, IA Anomalías, Pipeline Health, Hash Chain, Modelos Avanzados, Ayuda. |
 | Analítica     | `duckdb`            | OLAP In-process         | N/A            | N/A            | Motor SQL embebido. Lee NDJSON desde RustFS vía extensión `httpfs` con `hive_partitioning=true`. |
 | Visualización | `grafana`           | Grafana 12.x            | **13000**      | 3000           | Dashboards provisioned: Telemetría IoT (InfluxDB/Flux) + Redpanda / Kafka (Infinity: Admin API y API de Redpanda Console). |
+| Métricas      | `prometheus`        | Prometheus v3.16        | **19090**      | 9090           | Métricas de la infraestructura (retención 6 h / 512 MB, límite 300 MB de RAM). Recoge cada 15 s: Redpanda (`redpanda:9644/public_metrics`), Flink (reporter Prometheus, `jobmanager:9249` y `taskmanager:9249`), InfluxDB (`/metrics`), Grafana (`/metrics`) y FastAPI (`workspace:8000/metrics`, solo con la API arrancada). Dashboard de Grafana "Salud del pipeline". Configuración: `.devcontainer/prometheus/prometheus.yml`. |
 | IDE           | `jupyterlab`        | Jupyter                 | **8888**      | 8888           | Notebooks para exploración de datos y prototipado de IA.      |
 
 ---
@@ -75,6 +76,19 @@
 | RustFS     | admin   | Ilerna_Programaci0n | —                      |
 | Grafana   | admin   | Ilerna_Programaci0n | —                      |
 | MQTT      | —       | —               | anónimo (sin auth)     |
+
+Son credenciales de demostración de un stack local de prácticas. La fuente única es
+`.devcontainer/.env.example` (se copia a `.devcontainer/.env`, ignorado por git, al abrir el Codespace);
+`docker-compose.yml` y `devcontainer.json` no contienen ningún secreto (ver README, "Credenciales y fichero `.devcontainer/.env`").
+
+### Qué no recoge Prometheus (y por qué)
+
+| Origen | Estado | Motivo |
+|--------|--------|--------|
+| RustFS 1.0.6 | No incluido | No expone un endpoint `/metrics`: exporta sus métricas por OpenTelemetry (OTLP, `RUSTFS_OBS_ENDPOINT`), lo que exigiría un colector OTel o activar el receptor OTLP de Prometheus (no probado). |
+| Mosquitto | No incluido | Sin endpoint Prometheus; publica estadísticas en los topics `$SYS/#` (`mosquitto_sub -h mosquitto -t '$SYS/#' -v`). Un exporter sería un contenedor más. |
+| CPU/RAM por contenedor | No incluido | Requeriría cAdvisor, que necesita montar `/sys`, `/var/lib/docker` y cgroups del host (frágil con docker-outside-of-docker en Codespaces). Alternativa: el alias `resources` (`docker stats`). |
+| Puente MQTT→Kafka, `kafka_to_rustfs.py`, verificador hash | No incluido | Scripts sin servidor HTTP; añadirlo tocaría el camino de datos. Solo la API FastAPI expone `/metrics`. |
 
 ---
 

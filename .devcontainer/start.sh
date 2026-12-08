@@ -41,7 +41,7 @@ fi
 # ── 3. Esperar a servicios con healthcheck ──────────────────
 echo ">>> [3/3] Esperando a que los servicios críticos estén healthy..."
 
-SERVICES=("redpanda" "jobmanager" "influxdb" "rustfs")
+SERVICES=("redpanda" "jobmanager" "influxdb" "rustfs" "prometheus")
 
 for SERVICE in "${SERVICES[@]}"; do
   echo -n "    Esperando ${SERVICE} "

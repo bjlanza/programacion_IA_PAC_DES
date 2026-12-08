@@ -7,6 +7,7 @@ volumes:
   rustfs-data:
   rustfs-logs:
   grafana-data:
+  prometheus-data:
 
 
 networks:
@@ -22,6 +23,8 @@ services:
     volumes:
       - ..:/workspaces:cached
       - /var/run/docker.sock:/var/run/docker.sock
+    # Credenciales y configuración: ver .devcontainer/.env.example (fuente única)
+    env_file: .env
     command: sleep infinity
     networks:
       - ilerna_ia_big_data
@@ -126,6 +129,8 @@ services:
         jobmanager.memory.process.size: 1024m
         rest.port: 8081
         rest.bind-address: 0.0.0.0
+        metrics.reporter.prom.factory.class: org.apache.flink.metrics.prometheus.PrometheusReporterFactory
+        metrics.reporter.prom.port: 9249
     volumes:
       - ../jobs:/opt/flink/jobs
     healthcheck:
@@ -161,6 +166,8 @@ services:
         taskmanager.numberOfTaskSlots: 4
         taskmanager.memory.process.size: 1536m
         python.fn-execution.memory.managed.fraction: 0.3
+        metrics.reporter.prom.factory.class: org.apache.flink.metrics.prometheus.PrometheusReporterFactory
+        metrics.reporter.prom.port: 9249
     volumes:
       - ../jobs:/opt/flink/jobs
     healthcheck:
@@ -186,11 +193,11 @@ services:
       - "18086:8086"
     environment:
       - DOCKER_INFLUXDB_INIT_MODE=setup
-      - DOCKER_INFLUXDB_INIT_USERNAME=admin
-      - DOCKER_INFLUXDB_INIT_PASSWORD=Ilerna_Programaci0n
-      - DOCKER_INFLUXDB_INIT_ORG=ilerna
-      - DOCKER_INFLUXDB_INIT_BUCKET=sensores
-      - DOCKER_INFLUXDB_INIT_ADMIN_TOKEN=supersecrettoken
+      - DOCKER_INFLUXDB_INIT_USERNAME=${INFLUX_ADMIN_USER}
+      - DOCKER_INFLUXDB_INIT_PASSWORD=${INFLUX_ADMIN_PASSWORD}
+      - DOCKER_INFLUXDB_INIT_ORG=${INFLUX_ORG}
+      - DOCKER_INFLUXDB_INIT_BUCKET=${INFLUX_BUCKET}
+      - DOCKER_INFLUXDB_INIT_ADMIN_TOKEN=${INFLUX_TOKEN}
     volumes:
       - influxdb-data:/var/lib/influxdb2
     healthcheck:
@@ -222,8 +229,8 @@ services:
       - "19000:9000" # S3 API
       - "19001:9001" # WebUI Console
     environment:
-      - RUSTFS_ACCESS_KEY=admin
-      - RUSTFS_SECRET_KEY=Ilerna_Programaci0n
+      - RUSTFS_ACCESS_KEY=${S3_ACCESS_KEY}
+      - RUSTFS_SECRET_KEY=${S3_SECRET_KEY}
       - RUSTFS_ADDRESS=:9000
       - RUSTFS_CONSOLE_ADDRESS=:9001
       - RUSTFS_CONSOLE_ENABLE=true
@@ -252,7 +259,12 @@ services:
     ports:
       - "13000:3000"
     environment:
-      - GF_SECURITY_ADMIN_PASSWORD=Ilerna_Programaci0n
+      - GF_SECURITY_ADMIN_USER=${GRAFANA_ADMIN_USER}
+      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD}
+      # Variables que Grafana expande en config/grafana/provisioning/datasources/datasources.yml
+      - INFLUX_TOKEN=${INFLUX_TOKEN}
+      - INFLUX_ORG=${INFLUX_ORG}
+      - INFLUX_BUCKET=${INFLUX_BUCKET}
       - GF_USERS_ALLOW_SIGN_UP=false
       - GF_AUTH_ANONYMOUS_ENABLED=true
       - GF_AUTH_ANONYMOUS_ORG_ROLE=Admin
@@ -260,6 +272,38 @@ services:
     volumes:
       - grafana-data:/var/lib/grafana
       - ../config/grafana/provisioning:/etc/grafana/provisioning
+    networks:
+      - ilerna_ia_big_data
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # 7. Métricas: Prometheus (series temporales de la propia infraestructura)
+  # Recoge Redpanda, Flink, InfluxDB, Grafana y la API; configuración en prometheus/prometheus.yml.
+  # Ligero para el Codespace: retención de 6 h / 512 MB y límite de memoria de 300 MB.
+  prometheus:
+    image: prom/prometheus:v3.16.0
+    hostname: prometheus
+    restart: unless-stopped
+    mem_limit: 300m
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=6h
+      - --storage.tsdb.retention.size=512MB
+    ports:
+      - "19090:9090"
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:9090/-/ready"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
     networks:
       - ilerna_ia_big_data
     logging:

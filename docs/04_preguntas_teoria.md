@@ -153,7 +153,7 @@ El conector FileSystem de Flink + plugin S3/Hadoop requiere JARs de Hadoop que p
 
 **¿Por qué se eligió NDJSON en lugar de Parquet para el cold path Python?**
 
-NDJSON (un JSON por línea) no requiere dependencias externas para escribir: basta con `json.dumps()` por registro y la librería `boto3` para subir el archivo. Parquet requeriría `pyarrow`, que añade complejidad y peso. DuckDB lee NDJSON directamente con `read_json()` con esquema explícito y particionado Hive, con rendimiento suficiente para el volumen de este proyecto.
+NDJSON (un JSON por línea) no requiere dependencias externas para escribir: basta con `json.dumps()` por registro y la librería `boto3` para subir el archivo. Parquet requeriría `pyarrow`, que añade complejidad y peso. DuckDB lee NDJSON directamente con `read_json()` con esquema explícito y particionado Hive, con rendimiento suficiente para el volumen de este proyecto. La conversión a Parquet no se hace en el writer en streaming sino en un paso batch posterior (`compact`, `src/03_storage/compact_to_parquet.py`), que reescribe el NDJSON como Parquet comprimido en `datalake/parquet/`.
 
 ---
 

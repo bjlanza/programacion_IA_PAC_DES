@@ -205,6 +205,23 @@ else
     warn "RustFS datalake" "0 archivos (kafka_to_rustfs.py escribe cada 60s — ¿está corriendo? pgrep -f kafka_to_rustfs)"
 fi
 
+# Informativo: capa batch (Parquet). No falla ni avisa si aún no se ha ejecutado `compact`.
+PQ_COUNT=$(python3 -c "
+import boto3
+from botocore.config import Config
+try:
+    c = boto3.client('s3', endpoint_url='http://rustfs:9000', aws_access_key_id='admin',
+                     aws_secret_access_key='Ilerna_Programaci0n', region_name='us-east-1',
+                     config=Config(signature_version='s3v4', s3={'addressing_style': 'path'}))
+    n = 0
+    for page in c.get_paginator('list_objects_v2').paginate(Bucket='datalake', Prefix='parquet/'):
+        n += sum(1 for o in page.get('Contents', []) if o['Key'].endswith('.parquet'))
+    print(n)
+except Exception:
+    print(0)
+" 2>/dev/null)
+echo -e "  ℹ️  Parquet (capa batch): ${PQ_COUNT:-0} fichero(s) en datalake/parquet/ — se generan con el alias 'compact'"
+
 # ── 6. FastAPI ────────────────────────────────────────────────
 section "FastAPI"
 API_HEALTH=$(curl -s --max-time 3 http://localhost:8000/health 2>/dev/null)

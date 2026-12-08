@@ -1,0 +1,48 @@
+# prometheus.yml - Configuración de Prometheus para el stack ILERNA IA PAC DES
+# Los hostnames son los nombres de servicio Docker (red ilerna_ia_big_data).
+# Para recargar tras editar: docker compose -f .devcontainer/docker-compose.yml restart prometheus
+# Estado de cada objetivo: http://localhost:19090/targets  (o el alias `prom-targets`).
+
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  # Prometheus se mide a sí mismo
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
+
+  # Redpanda: métricas "públicas" (el conjunto recomendado, con menos series que /metrics)
+  - job_name: redpanda
+    metrics_path: /public_metrics
+    static_configs:
+      - targets: ["redpanda:9644"]
+
+  # Flink: reporter Prometheus activado en docker-compose.yml (FLINK_PROPERTIES), puerto 9249
+  - job_name: flink-jobmanager
+    static_configs:
+      - targets: ["jobmanager:9249"]
+  - job_name: flink-taskmanager
+    static_configs:
+      - targets: ["taskmanager:9249"]
+
+  # InfluxDB v2: endpoint nativo /metrics (sin autenticación por defecto)
+  - job_name: influxdb
+    static_configs:
+      - targets: ["influxdb:8086"]
+
+  # Grafana: endpoint nativo /metrics
+  - job_name: grafana
+    static_configs:
+      - targets: ["grafana:3000"]
+
+  # API FastAPI (contenedor workspace). Solo estará "up" mientras la API esté arrancada (alias `api`).
+  - job_name: fastapi
+    static_configs:
+      - targets: ["workspace:8000"]
+
+  # NO incluidos (ver docs/02_ficha_tecnica.md):
+  #  - RustFS 1.0.6: no expone /metrics; exporta métricas por OTLP (necesitaría un colector).
+  #  - Mosquitto: sin endpoint Prometheus; sus métricas viven en los topics $SYS/#.
+  #  - CPU/RAM por contenedor: requiere cAdvisor (privilegios sobre /sys y /var/lib/docker).
