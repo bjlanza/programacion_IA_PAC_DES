@@ -105,7 +105,7 @@ def render() -> None:
     | **📈 Historial** | Serie temporal de temperatura normalizada. Selecciona una o varias máquinas. |
     | **⚠️ Alertas** | Registros donde la temperatura promedio superó el umbral configurado. |
     | **🗄️ Lambda Query** | Query federada: combina InfluxDB (hot path) y RustFS (cold path) con DuckDB. |
-    | **🤖 IA Anomalías** | IsolationForest desde FastAPI. Envía datos en batch y colorea por probabilidad de fallo. |
+    | **🤖 IA Anomalías** | IsolationForest desde FastAPI. Envía todas las filas (máx. 1000) en una sola llamada y colorea por probabilidad de fallo. |
     | **🏥 Pipeline Health** | Estado de servicios, jobs Flink activos y topics Kafka. |
     | **🔐 Hash Chain** | Integridad SHA256 por dispositivo. Muestra mensajes rechazados en el DLQ. |
     | **🔬 Modelos Avanzados** | Prophet (forecasting), RandomForest, CUSUM (cambio de régimen), K-Means (clustering). |
@@ -150,8 +150,10 @@ def render() -> None:
         ("GET",  "/alerts",          "Últimas alertas activas"),
         ("GET",  "/stats",           "Estadísticas globales de las máquinas"),
         ("POST", "/model/train",     "Entrena el modelo IsolationForest con datos recientes"),
-        ("GET",  "/model/status",    "Estado del modelo (entrenado o no, estadísticas)"),
-        ("GET",  "/machines/{id}/predict", "Predice si una temperatura es anómala (IsolationForest)"),
+        ("GET",  "/model/status",    "Estado del modelo (entrenado o no, estadísticas, modelos por máquina)"),
+        ("POST", "/model/predict_batch", "Predice hasta 1000 lecturas en una sola llamada"),
+        ("GET",  "/machines/{id}/predict", "Predice si una temperatura es anómala (modelo de la máquina o global)"),
+        ("POST", "/machines/publish", "Publica una lectura manual por MQTT (sin firma: acaba en la DLQ)"),
     ]
     for method, path, desc in endpoints_data:
         badge = ":blue[GET]" if method == "GET" else ":orange[POST]"
@@ -266,7 +268,7 @@ streamlit run src/05_ui/app.py --server.port 8501
     services_info = [
         ("Mosquitto",       "11883",       "Broker MQTT",                    "anónimo"),
         ("Grafana",         "13000",       "Dashboards",                     "acceso anónimo"),
-        ("Prometheus",      "19090",       "Métricas de la infraestructura (dashboard 'Salud del pipeline' en Grafana)", "—"),
+        ("Prometheus",      "19090",       "Métricas de la infraestructura y de bridge/writer (dashboard 'Salud del pipeline' en Grafana)", "—"),
         ("FastAPI",         "8000",       "API REST + modelo IA",           "—"),
         ("Redpanda Console","18080",       "UI de topics y mensajes",        "—"),
         ("Flink UI",        "18081",       "Jobs y métricas Flink",          "—"),

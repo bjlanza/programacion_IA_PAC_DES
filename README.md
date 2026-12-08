@@ -146,7 +146,7 @@ Sistema de telemetría IoT con procesamiento en tiempo real para monitorización
 │   │   └── compact_to_parquet.py        # Capa batch: NDJSON → Parquet (alias `compact`)
 │   ├── api/
 │   │   ├── main.py                     # Hito 4: FastAPI REST (/machines, /alerts, /stats)
-│   │   └── anomaly_model.py            # IsolationForest: train + predict
+│   │   └── anomaly_model.py            # IsolationForest por máquina + modelo global de respaldo: train + predict (.state/isolation_forest.pkl)
 │   └── 05_ui/                          # Hito 4: Streamlit + DuckDB Lambda Query hot+cold
 │       ├── app.py                      # Punto de entrada: página, sidebar y reparto de pestañas
 │       ├── settings.py                 # Configuración (variables de entorno)
@@ -182,6 +182,8 @@ Sistema de telemetría IoT con procesamiento en tiempo real para monitorización
 │   ├── test_connectivity.sh            # Smoke test: ¿responden todos los servicios?
 │   ├── test_flow.py                    # Test E2E: publica mensaje y verifica en cada capa
 │   ├── test_processing.py              # Tests unitarios (pytest): transformations, validators, hash_chain
+│   ├── test_api.py                     # Tests de la API: modelo por máquina, predict_batch, validación, publish
+│   ├── test_ingestion.py               # Tests de bridge, writer y métricas (sin Docker)
 │   ├── test_simulator_realism.py       # Tests del simulador realista (perfiles, AR(1), estados, --seed)
 │   ├── test_compaction.py              # Tests de compact_to_parquet.py
 │   ├── test_hash_chain_e2e.py          # Tests de la cadena de hashes de extremo a extremo
@@ -431,6 +433,16 @@ python tests/check_grafana_endpoints.py
 # 6. Cold path: ¿qué hay en el bucket?
 python tests/list_datalake.py --preview      # o: s3 ls s3://datalake/ --recursive
 ```
+
+Tests con pytest (las marcas separan los que no necesitan servicios de los que sí):
+
+```bash
+uv run pytest -m "not integration"   # tests unitarios, sin servicios (offline)
+uv run pytest -m integration         # tests contra el stack, solo dentro del Codespace
+uv run pytest                        # todos
+```
+
+Los ficheros de integración (`tests/test_flow.py`, `tests/test_databases.py`) también se ejecutan como scripts (`python tests/test_flow.py`).
 
 ### 5. Entrenar el modelo de anomalías (primera vez)
 
@@ -738,7 +750,7 @@ c.close()
 | Script                  | Entrada       | Salida                      | Descripción                                 |
 |-------------------------|---------------|-----------------------------|---------------------------------------------|
 | kafka_to_rustfs.py       | sensors_clean | RustFS datalake/clean/       | NDJSON particionado Hive, ventana 60s       |
-| compact_to_parquet.py    | datalake/clean/ (NDJSON) | RustFS datalake/parquet/ | Capa batch (alias `compact`): Parquet por día, idempotente |
+| compact_to_parquet.py    | datalake/clean/ (NDJSON) | RustFS datalake/parquet/ | Capa batch (alias `compact`): Parquet por día, idempotente, con deduplicación; escribe en `_staging/` y reemplaza al verificar |
 
 ## Variables de entorno principales
 
@@ -765,9 +777,10 @@ contienen ninguna contraseña ni token: usan `${VARIABLE}` y `env_file`.
 ### Métricas con Prometheus
 
 El servicio `prometheus` (puerto 19090) recoge cada 15 s las métricas de Redpanda (`:9644/public_metrics`),
-Flink (reporter en `:9249` de JobManager y TaskManager), InfluxDB, Grafana y la API FastAPI (`/metrics`, solo
-con la API arrancada). Se guardan 6 h (máx. 512 MB). Grafana trae el datasource `Prometheus` y el dashboard
-**Salud del pipeline**. Estado de los targets: `prom-targets` o http://localhost:19090/targets.
+Flink (reporter en `:9249` de JobManager y TaskManager), InfluxDB, Grafana, la API FastAPI (`/metrics`, solo
+con la API arrancada) y de los procesos `bridge` (`:9101`, métricas `iot_bridge_*`) y `writer` (`:9102`, métricas
+`iot_writer_*`), cuyos targets solo están `UP` mientras esos procesos corren. Se guardan 6 h (máx. 512 MB). Grafana
+trae el datasource `Prometheus` y el dashboard **Salud del pipeline**, con la fila "Ingesta y cold path". Estado de los targets: `prom-targets` o http://localhost:19090/targets.
 RustFS, Mosquitto y las métricas por contenedor (cAdvisor) no están incluidos; ver `docs/02_ficha_tecnica.md`.
 Tras actualizar el repositorio hay que ejecutar **Rebuild Container** (la imagen de Flink cambia y se añade un servicio).
 
@@ -781,3 +794,7 @@ Tras actualizar el repositorio hay que ejecutar **Rebuild Container** (la imagen
 | `S3_ENDPOINT`  | `rustfs:9000`                | Endpoint RustFS S3                |
 | `ALERT_THRESHOLD` | `80.0`                      | Temperatura de alerta (°C)       |
 | `S3_BUCKET`    | `datalake`                  | Bucket RustFS para histórico      |
+| `ANOMALY_MODEL_PATH` | `<repo>/.state/isolation_forest.pkl` | Fichero donde la API persiste el modelo IsolationForest |
+| `PRODUCE_RETRIES` | `5`                      | Reintentos del bridge si el buffer del productor Kafka está lleno |
+| `WRITER_MAX_BUFFER` | `50000`                | Registros máximos en memoria del writer; al superarlos pausa el consumo |
+| `METRICS_PORT`    | `9101` (bridge), `9102` (writer) | Puerto de métricas Prometheus (`/metrics`); `0` las desactiva |

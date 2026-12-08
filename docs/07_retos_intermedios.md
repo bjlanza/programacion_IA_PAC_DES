@@ -112,7 +112,7 @@ Retos que exigen modificar el sistema, medirlo y justificar decisiones. Parten d
 `dificultad: media · tiempo: 60 min`
 
 - **Objetivo:** extraer indicadores de Redpanda y Flink con PromQL.
-- **Pasos:** con `prom-targets` comprueba que los *targets* están `up`. En la UI de Prometheus (puerto 19090) escribe consultas para: (a) mensajes por segundo producidos en `sensors_raw`, (b) lag por grupo de consumidores, (c) uso de memoria *heap* del TaskManager, (d) checkpoints completados. Explica cada métrica.
+- **Pasos:** con `prom-targets` comprueba que los *targets* están `up` (`fastapi`, `bridge` y `writer` solo mientras esos procesos corran). En la UI de Prometheus (puerto 19090) escribe consultas para: (a) mensajes por segundo producidos en `sensors_raw`, (b) lag por grupo de consumidores, (c) uso de memoria *heap* del TaskManager, (d) checkpoints completados. Explica cada métrica.
 - **Lo has conseguido si…** tus consultas usan `rate`/`increase` donde corresponde y sabes explicar las etiquetas que filtras.
 
 ??? tip "Pista"

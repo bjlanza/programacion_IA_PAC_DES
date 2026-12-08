@@ -33,15 +33,16 @@ Requieren haber practicado los niveles [básico](06_retos_basicos.md) e [interme
 9. **Ground truth.** El simulador no marca los episodios en el payload, solo en su log. ¿Por qué es una buena práctica para evaluar un detector? ¿Qué sesgos tiene este "ground truth" sintético frente a datos reales?
 10. **Métricas de detección.** Con anomalías raras, ¿por qué la *accuracy* engaña? Compara precisión, *recall*, F1 y PR-AUC, y explica qué significa un "acierto" cuando el episodio dura varios minutos (valoración por evento frente a por punto).
 11. **Fuga de información.** Al entrenar con una semilla y evaluar con otra, ¿qué evitas? ¿Qué pasa si entrenas y evalúas sobre ventanas solapadas de la misma serie?
-12. **Detectores.** Compara z-score deslizante, IsolationForest y un modelo de pronóstico con residuos. ¿Cuál detecta mejor `sensor_congelado` y por qué suele fallar con medias o varianzas?
+12. **Modelo por máquina o global.** La API entrena un IsolationForest por máquina (si tiene al menos 30 muestras) y uno global de respaldo. ¿Qué ventajas e inconvenientes tiene cada opción, y qué le pasa a una máquina con pocos datos?
+13. **Detectores.** Compara z-score deslizante, IsolationForest y un modelo de pronóstico con residuos. ¿Cuál detecta mejor `sensor_congelado` y por qué suele fallar con medias o varianzas?
 
 ### Operación y seguridad
 
-13. **Compactación.** ¿Con qué frecuencia compactarías NDJSON a Parquet y por qué? Compara un `cron` simple con un orquestador (Airflow, Dagster) en idempotencia, reintentos, dependencias y observabilidad.
-14. **Archivos pequeños.** ¿Qué problema generan miles de ficheros NDJSON de un minuto y cómo lo resuelve la capa batch? ¿Cuál es el tamaño de fichero objetivo en un datalake?
-15. **Modelo de amenazas.** Con las credenciales de demostración incluidas en `.devcontainer/.env.example`, ¿qué amenazas son reales en el Codespace y cuáles en un despliegue real? Ordena los riesgos por impacto y probabilidad.
-16. **Observabilidad.** ¿Qué diferencia hay entre una alerta basada en síntomas (lag alto) y una basada en causas (CPU alta)? ¿Cuál preferirías para paginar a una persona?
-17. **Coste.** ¿Cómo estimarías el coste mensual de ejecutar este stack en un proveedor cloud y qué servicios gestionados sustituirían a cada contenedor?
+14. **Compactación.** ¿Con qué frecuencia compactarías NDJSON a Parquet y por qué? Compara un `cron` simple con un orquestador (Airflow, Dagster) en idempotencia, reintentos, dependencias y observabilidad.
+15. **Archivos pequeños.** ¿Qué problema generan miles de ficheros NDJSON de un minuto y cómo lo resuelve la capa batch? ¿Cuál es el tamaño de fichero objetivo en un datalake?
+16. **Modelo de amenazas.** Con las credenciales de demostración incluidas en `.devcontainer/.env.example`, ¿qué amenazas son reales en el Codespace y cuáles en un despliegue real? Ordena los riesgos por impacto y probabilidad.
+17. **Observabilidad.** ¿Qué diferencia hay entre una alerta basada en síntomas (lag alto) y una basada en causas (CPU alta)? ¿Cuál preferirías para paginar a una persona?
+18. **Coste.** ¿Cómo estimarías el coste mensual de ejecutar este stack en un proveedor cloud y qué servicios gestionados sustituirían a cada contenedor?
 
 ---
 

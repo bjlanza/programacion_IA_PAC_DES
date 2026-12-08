@@ -278,7 +278,7 @@ curl -s -X POST "http://localhost:8000/machines/publish" \
   | python3 -m json.tool
 ```
 
-Nota: el bridge convierte F a C antes de publicar en Kafka → Flink normalizará a 100°C → activará alerta.
+Nota: la API publica con QoS 1 y espera el PUBACK del broker (502 si no lo confirma, 503 si el broker no está disponible). La respuesta incluye un campo `note`: el mensaje no lleva firma hash-chain, así que Flink lo envía a la DLQ (`sensors_invalid`) y no genera alerta ni aparece en InfluxDB. Compruébalo consumiendo el topic `sensors_invalid`.
 </details>
 
 ---

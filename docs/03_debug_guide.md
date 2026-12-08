@@ -198,6 +198,8 @@ cat /tmp/writer.log   # ver log
 Escribe un archivo JSON cada 60 segundos en:
 `s3://datalake/clean/year=YYYY/month=MM/day=DD/hour=HH/<timestamp>.json`
 
+Si RustFS falla, el writer reintenta con backoff exponencial (2 a 60 s) y pausa el consumo cuando el buffer supera `WRITER_MAX_BUFFER` (50000 registros). Sus métricas están en `curl -s http://localhost:9102/metrics | grep iot_writer` (`flush_errors_total`, `buffer_records`, `last_flush_timestamp_seconds`) y las del bridge en `:9101` (`iot_bridge_*`); `METRICS_PORT=0` las desactiva. En Grafana, la fila "Ingesta y cold path" del dashboard "Salud del pipeline" las muestra.
+
 ---
 
 ## 5. Grafana
@@ -286,7 +288,7 @@ prom-targets
 # up    redpanda   http://redpanda:9644/public_metrics
 # up    flink-jobmanager  http://jobmanager:9249/metrics ...
 ```
-Equivale a abrir http://localhost:19090/targets. El job `fastapi` aparece `down` mientras no esté arrancada la API (alias `api`): es normal.
+Equivale a abrir http://localhost:19090/targets. Los jobs `fastapi`, `bridge` (`workspace:9101`) y `writer` (`workspace:9102`) aparecen `down` mientras no estén arrancados la API (alias `api`), el puente (`bridge`) y el escritor (`writer`): es normal.
 
 ### Un target está `down`
 ```bash

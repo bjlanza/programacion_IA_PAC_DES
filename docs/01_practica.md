@@ -233,8 +233,8 @@ python src/01_ingestion/sensor_simulator.py --seed 7 --anomaly-rate 0.05
 > **El entrenamiento es manual.** El modelo IsolationForest no se entrena
 > automáticamente al arrancar FastAPI. Esto permite elegir la ventana temporal
 > y el parámetro de contaminación según los datos disponibles.
-> Una vez entrenado, el modelo se persiste en `/tmp/isolation_forest.pkl`
-> y se recarga automáticamente si FastAPI se reinicia (mientras el contenedor esté vivo).
+> Una vez entrenado, el modelo se persiste en `.state/isolation_forest.pkl` (variable `ANOMALY_MODEL_PATH`)
+> y se carga al arrancar FastAPI, también tras parar y reanudar el Codespace.
 
 ```bash
 # Prerequisito: esperar al menos 5 min con el pipeline corriendo
@@ -504,12 +504,13 @@ uvicorn src.api.main:app --host 0.0.0.0 --port 8000 --reload
 | GET    | `/health`                     | Estado API + conectividad InfluxDB                  |
 | GET    | `/machines/status`            | Última temperatura y alerta por máquina             |
 | GET    | `/machines/{id}`              | Historial de temperatura de una máquina             |
-| GET    | `/machines/{id}/predict`      | Predicción IsolationForest (IA Cloud)               |
+| GET    | `/machines/{id}/predict`      | Predicción IsolationForest (IA Cloud); devuelve `model_used` |
+| POST   | `/model/predict_batch`        | Predicción en lote (hasta 1000 lecturas en una llamada) |
 | GET    | `/alerts`                     | Ventanas donde avg_temp_c superó el umbral          |
 | GET    | `/stats`                      | Estadísticas (media, min, max) por máquina          |
-| POST   | `/machines/publish`           | Publica lectura manual vía MQTT                     |
+| POST   | `/machines/publish`           | Publica lectura manual vía MQTT (espera el PUBACK; sin firma hash-chain, acaba en la DLQ) |
 | POST   | `/model/train`                | Entrena IsolationForest con datos de InfluxDB       |
-| GET    | `/model/status`               | Estado del modelo ML                                |
+| GET    | `/model/status`               | Estado del modelo ML (global, `device_models` y `fallback`) |
 
 #### Ejemplos de uso
 
@@ -527,7 +528,18 @@ curl -X POST "http://localhost:8000/model/train?range_minutes=10&contamination=0
 
 # Predecir si 85°C es anómalo para machine-004
 curl -s "http://localhost:8000/machines/machine-004/predict?temperature_c=85.0"
+
+# Predecir varias lecturas en una sola llamada (máximo 1000)
+curl -s -X POST http://localhost:8000/model/predict_batch \
+  -H "Content-Type: application/json" \
+  -d '{"readings":[{"device_id":"machine-001","temperature_c":70},{"device_id":"machine-004","temperature_c":95}]}'
 ```
+
+Notas sobre la API (versión 2.1.0):
+
+- `device_id` se valida con `^[A-Za-z0-9_-]{1,64}$`; un identificador distinto responde 422.
+- `POST /machines/publish` publica con QoS 1 y espera el PUBACK del broker: responde 502 si no lo confirma y 503 si el broker no está disponible. La respuesta incluye un campo `note`: el mensaje no lleva firma hash-chain, así que Flink lo envía a la DLQ (`sensors_invalid`) y no genera alertas ni datos en InfluxDB.
+- La API usa un único cliente de InfluxDB compartido, abierto y cerrado en el `lifespan` de FastAPI; el modelo se carga al importar el módulo, no en un evento `startup`.
 
 ---
 
@@ -817,7 +829,7 @@ compact --dry-run             # muestra filas y ficheros sin escribir
 s3 ls s3://datalake/parquet/ --recursive    # comprobar el resultado
 ```
 
-El script (`src/03_storage/compact_to_parquet.py`) imprime filas, ficheros y bytes antes/después con el ratio de compresión. Es idempotente: reejecutarlo reemplaza las particiones del día, no duplica filas. En la pestaña Lambda Query del dashboard puedes elegir "Formato cold path: Parquet" una vez ejecutado `compact`.
+El script (`src/03_storage/compact_to_parquet.py`) imprime filas, ficheros y bytes antes/después con el ratio de compresión, y una línea `Dedup` con los duplicados eliminados (`SELECT DISTINCT`). Escribe primero en `_staging/parquet/<run>/` (fuera de `parquet/`), verifica el recuento de filas y solo entonces reemplaza las particiones antiguas; si algo falla, el Parquet anterior queda intacto y el código de salida es 1. Es idempotente: reejecutarlo reemplaza las particiones del día, no duplica filas. En la pestaña Lambda Query del dashboard puedes elegir "Formato cold path: Parquet" una vez ejecutado `compact`.
 
 ---
 
@@ -856,9 +868,15 @@ Razón: el usuario debe decidir con qué ventana temporal entrenar
 (depende de cuánto tiempo lleva el pipeline corriendo) y qué tasa
 de contaminación usar (qué proporción de los datos considera anómalos).
 
-Una vez entrenado, el modelo se serializa en `/tmp/isolation_forest.pkl`
-y se recarga al reiniciar FastAPI, sin necesidad de re-entrenar
-mientras el contenedor Docker siga activo.
+Una vez entrenado, el modelo se serializa en `.state/isolation_forest.pkl`
+(variable `ANOMALY_MODEL_PATH`) y se carga al arrancar FastAPI, sin necesidad
+de re-entrenar aunque pares y reanudes el Codespace.
+
+**Un modelo por máquina.** `POST /model/train` entrena un `IsolationForest` para cada máquina que tenga al
+menos 30 muestras (`MIN_DEVICE_SAMPLES`) y además un modelo global con todas las lecturas. Al predecir se usa
+el modelo de la máquina si existe y, si no, el global (`fallback`); la respuesta indica cuál con `model_used`.
+`GET /model/status` devuelve `device_models` (muestras por máquina) y `fallback`. La pestaña **IA Anomalías**
+de Streamlit envía todas las filas (máximo 1000) en una sola llamada a `POST /model/predict_batch`.
 
 #### Flujo completo de predicción
 

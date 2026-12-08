@@ -166,11 +166,13 @@ NDJSON (un JSON por línea) no requiere dependencias externas para escribir: bas
 | `GET /health` | Estado de la API y conectividad InfluxDB |
 | `GET /machines/status` | Última lectura normalizada de cada máquina + alerta |
 | `GET /machines/{id}` | Historial de temperatura de una máquina |
-| `GET /machines/{id}/predict` | Predicción de anomalía con IsolationForest |
+| `GET /machines/{id}/predict` | Predicción de anomalía con IsolationForest (modelo de la máquina o global; campo `model_used`) |
 | `GET /alerts` | Ventanas donde avg > umbral |
 | `GET /stats` | Estadísticas globales (media, min, max) |
-| `POST /model/train` | Entrena IsolationForest con datos históricos |
-| `POST /machines/publish` | Publica lectura manual vía MQTT |
+| `POST /model/train` | Entrena IsolationForest con datos históricos (un modelo por máquina y uno global) |
+| `GET /model/status` | Estado del modelo (`device_models`, `fallback`) |
+| `POST /model/predict_batch` | Predicción de hasta 1000 lecturas en una sola llamada |
+| `POST /machines/publish` | Publica lectura manual vía MQTT (espera el PUBACK; sin firma hash-chain, va a la DLQ) |
 
 ---
 

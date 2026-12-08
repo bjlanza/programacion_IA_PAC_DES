@@ -77,9 +77,10 @@ En Codespaces: pestaña **Ports** → abrir cada puerto en el navegador.
       Dashboards *Telemetría IoT* y *Redpanda / Kafka* con datos. Si algún panel falla:
       `python tests/check_grafana_panels.py`
 - [ ] **Grafana → dashboard *Salud del pipeline*** (datasource Prometheus) — paneles con datos de Redpanda, Flink,
-      InfluxDB y Grafana (los de la API solo con `api` arrancado)
+      InfluxDB y Grafana (los de la API solo con `api` arrancado y los de la fila *Ingesta y cold path*
+      solo con `bridge` y `writer` en marcha)
 - [ ] **Prometheus** (19090) — `/targets` con los targets en `UP`. Desde la terminal: `prom-targets`
-      (columna `up`/`down`, job y error si lo hay). El target de FastAPI estará `down` mientras no lances `api`
+      (columna `up`/`down`, job y error si lo hay). Los targets `fastapi`, `bridge` (:9101) y `writer` (:9102) estarán `down` mientras no estén en marcha `api`, `bridge` y `writer`
 - [ ] **Documentación** (8001) — tras lanzar `docs` se carga esta web con recarga automática
       (es un proceso del workspace, no un contenedor; sin `docs` el puerto no responde)
 
@@ -431,7 +432,8 @@ s3 ls s3://datalake/parquet/ --recursive --human-readable
 
 - [ ] `compact --dry-run` lista los días a compactar y termina sin errores ✅
 - [ ] `compact` escribe `datalake/parquet/year=.../month=.../day=.../data_0.parquet` ✅
-- [ ] Repetir `compact` no duplica filas (es idempotente: reescribe la partición del día) ✅
+- [ ] Repetir `compact` no duplica filas (es idempotente: reescribe la partición del día y elimina duplicados con `SELECT DISTINCT`; imprime una línea `Dedup`) ✅
+- [ ] `compact` escribe primero en `_staging/parquet/<run>/` (fuera de `parquet/`), verifica el recuento de filas y solo entonces reemplaza las particiones antiguas; si falla, el Parquet anterior queda intacto y el código de salida es 1 ✅
 
 ### A3 — IsolationForest (Detección de Anomalías ML)
 
@@ -439,8 +441,9 @@ s3 ls s3://datalake/parquet/ --recursive --human-readable
 > El modelo NO se entrena automáticamente al arrancar FastAPI.
 > Esto es intencional: el usuario elige la ventana temporal y el parámetro
 > de contaminación según el volumen de datos disponible.
-> El modelo entrenado se persiste en `/tmp/isolation_forest.pkl` y se
-> recarga automáticamente si FastAPI se reinicia (mientras el contenedor siga vivo).
+> El modelo entrenado se persiste en `.state/isolation_forest.pkl` (variable `ANOMALY_MODEL_PATH`) y se
+> carga al importar la API, así que sobrevive a reinicios de FastAPI y a parar/reanudar el Codespace.
+> Se entrena un modelo por máquina (si tiene al menos 30 muestras) más un modelo global de respaldo.
 
 **Prerequisito:** el job `flink_analytics_job.py` debe llevar al menos 5 minutos
 corriendo para que haya datos en InfluxDB (`machine_stats`).
@@ -472,9 +475,11 @@ curl -s "http://localhost:8000/machines/machine-001/predict?temperature_c=95.0" 
 
 - [ ] `/model/status` antes de entrenar muestra `"trained": false` ✅
 - [ ] `/model/train` responde `{"status": "trained", "samples": N, "stats": {...}}` ✅
-- [ ] `/model/status` tras entrenar muestra `"trained": true` con `mean`, `std`, `p5`, `p95` ✅
+- [ ] `/model/status` tras entrenar muestra `"trained": true` con `mean`, `std`, `p5`, `p95`, `device_models` (muestras por máquina) y `"fallback": "global"` ✅
 - [ ] `/machines/{id}/predict?temperature_c=70` devuelve `"is_anomaly": false` ✅
-- [ ] `/machines/{id}/predict?temperature_c=95` devuelve `"is_anomaly": true` con `interpretation` ✅
+- [ ] `/machines/{id}/predict?temperature_c=95` devuelve `"is_anomaly": true` con `interpretation` y `model_used` (la máquina o `global`) ✅
+- [ ] `POST /model/predict_batch` con `{"readings":[{"device_id":"machine-001","temperature_c":70}]}` devuelve `results` (con `is_anomaly` y `score`) y `model` ✅
+- [ ] Un `device_id` con caracteres no válidos (por ejemplo `a b`) responde 422 ✅
 - [ ] En Streamlit pestaña "IA Anomalías" → se puede entrenar y predecir desde la UI ✅
 
 ---
