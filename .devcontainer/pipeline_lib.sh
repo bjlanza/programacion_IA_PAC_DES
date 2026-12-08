@@ -4,7 +4,7 @@
 #
 # Qué hace: biblioteca (sin efectos al cargarla) con las funciones comunes: localizar
 #           contenedores, listar/lanzar/cancelar jobs Flink por nombre, buscar el último
-#           checkpoint de un job, asegurar topics y bucket SIN borrar nada, y gestionar
+#           checkpoint de un job, asegurar topics, bucket y retención de InfluxDB SIN borrar nada, y gestionar
 #           procesos Python en segundo plano (pid files + registro .state/procesos).
 #           El estado persistente vive en .state/ (git-ignored) en la raíz del repo.
 # Uso:      source .devcontainer/pipeline_lib.sh   (lo cargan init_pipeline.sh,
@@ -149,6 +149,23 @@ pl_recreate_topics() {
     docker exec "${id}" rpk topic create "${t}" -p 1 -r 1 >/dev/null 2>&1 \
       && pl_ok "Topic ${t} recreado" || pl_warn "No se pudo crear topic ${t}"
   done
+}
+
+# Aplica INFLUX_RETENTION (por defecto 7d) al bucket de InfluxDB: DOCKER_INFLUXDB_INIT_RETENTION
+# solo vale en la primera inicialización del volumen, así que se actualiza también un bucket
+# existente con `influx bucket update` dentro del contenedor. Idempotente; si falla, solo avisa.
+pl_ensure_influx_retention() {
+  local bucket="${INFLUX_BUCKET:-sensores}" ret="${INFLUX_RETENTION:-7d}" id bid
+  pl_dry "aplicar retención ${ret} al bucket InfluxDB ${bucket}" && return 0
+  id="$(docker ps -q --filter "label=com.docker.compose.service=influxdb" | head -n1)"
+  [[ -n "${id}" ]] || { pl_warn "Contenedor influxdb no encontrado: retención ${ret} sin aplicar"; return 0; }
+  bid="$(docker exec "${id}" influx bucket list --name "${bucket}" --hide-headers          --org "${INFLUX_ORG:-ilerna}" --token "${INFLUX_TOKEN:-supersecrettoken}" 2>/dev/null | awk 'NR==1{print $1}')"
+  if [[ -z "${bid}" ]]; then
+    pl_warn "Bucket InfluxDB ${bucket} no encontrado: retención ${ret} sin aplicar"
+    return 0
+  fi
+  docker exec "${id}" influx bucket update --id "${bid}" --retention "${ret}"       --token "${INFLUX_TOKEN:-supersecrettoken}" >/dev/null 2>&1     && pl_ok "Retención de InfluxDB (${bucket}) = ${ret}"     || pl_warn "No se pudo aplicar la retención ${ret} al bucket ${bucket} (se conserva la actual)"
+  return 0
 }
 
 # Crea el bucket datalake si falta. Con PURGE_BAD_SCHEMA=1 (solo init) borra además los

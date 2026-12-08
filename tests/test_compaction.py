@@ -8,6 +8,7 @@ Usa rutas locales (tmp_path) con el mismo SQL que compact_to_parquet.py.
 import importlib.util
 import json
 import os
+from datetime import date
 
 import duckdb
 import pytest
@@ -117,3 +118,34 @@ def test_staging_a_clave_final():
 def test_staging_clave_ajena():
     with pytest.raises(ValueError):
         compact.staging_to_final_key("parquet/year=2026/x.parquet", "parquet/_staging/r1", "parquet")
+
+
+# ── Poda de NDJSON antiguos (--prune-older-than) ─────────────
+
+def _clave(y, m, d, nombre="a.json"):
+    return f"clean/year={y}/month={m:02d}/day={d:02d}/hour=10/{nombre}"
+
+
+def test_poda_solo_antiguos_y_compactados():
+    hoy = date(2026, 3, 20)
+    keys = [_clave(2026, 3, 1), _clave(2026, 3, 2), _clave(2026, 3, 15), _clave(2026, 3, 1, "b.json")]
+    compactados = {date(2026, 3, 1), date(2026, 3, 15)}
+    # Mar-02 es antiguo pero no está compactado: se conserva. Mar-15 es reciente (5 días).
+    assert compact.keys_to_prune(keys, hoy, 10, compactados) == [keys[0], keys[3]]
+
+
+def test_poda_limite_estricto():
+    hoy = date(2026, 3, 20)
+    k = _clave(2026, 3, 10)  # exactamente 10 días: no es "más antiguo" que 10
+    assert compact.keys_to_prune([k], hoy, 10, {date(2026, 3, 10)}) == []
+    assert compact.keys_to_prune([k], hoy, 9, {date(2026, 3, 10)}) == [k]
+
+
+def test_poda_ignora_claves_sin_particion_o_no_json():
+    hoy = date(2026, 3, 20)
+    keys = ["clean/suelto.json", "clean/year=2026/month=13/day=40/x.json", _clave(2026, 1, 1, "x.tmp")]
+    assert compact.keys_to_prune(keys, hoy, 1, {date(2026, 1, 1)}) == []
+
+
+def test_poda_sin_compactados_no_borra_nada():
+    assert compact.keys_to_prune([_clave(2020, 1, 1)], date(2026, 3, 20), 0, set()) == []

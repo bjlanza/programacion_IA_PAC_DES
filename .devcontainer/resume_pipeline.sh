@@ -3,7 +3,7 @@
 # resume_pipeline.sh — Reanuda el pipeline tras parar/reanudar el Codespace (NO borra datos)
 #
 # Qué hace: (1) espera a redpanda, jobmanager, taskmanager e influxdb, (2) crea topics y
-#           bucket solo si faltan, (3) relanza cada job Flink que no esté corriendo,
+#           bucket solo si faltan (y reaplica INFLUX_RETENTION al bucket de InfluxDB), (3) relanza cada job Flink que no esté corriendo,
 #           restaurándolo desde su último checkpoint (offsets Kafka + estado del hash
 #           verifier) o de cero si no hay ninguno, (4) decide qué hacer con la cadena de
 #           hashes del simulador, (5) relanza los procesos Python en background (bridge,
@@ -55,6 +55,7 @@ echo ""
 echo ">>> [2/5] Comprobando topics y bucket (sin borrar nada)..."
 pl_ensure_topics || true
 pl_ensure_bucket 0
+pl_ensure_influx_retention
 
 # ── 3. Jobs Flink ───────────────────────────────────────────
 echo ""

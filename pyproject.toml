@@ -51,7 +51,7 @@ dependencies = [
 # El grupo "dev" se instala por defecto con `uv sync`.
 dev = [
     "pytest",
-    "pyflakes",
+    "ruff",
 ]
 # Documentación web (MkDocs Material). Se instala por defecto con `uv sync` (ver default-groups).
 # mkdocstrings analiza el código de forma estática: no necesita las dependencias de ejecución.
@@ -61,6 +61,15 @@ docs = [
     "mkdocs-jupyter",
     "mkdocs-gen-files",
 ]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 120
+extend-exclude = ["notebooks"]
+
+[tool.ruff.lint]
+# Valores por defecto de ruff (errores de sintaxis, imports sin usar, nombres sin definir...)
+select = ["E4", "E7", "E9", "F"]
 
 [tool.uv]
 # No es un paquete instalable: solo gestiona el entorno (.venv) del workspace.

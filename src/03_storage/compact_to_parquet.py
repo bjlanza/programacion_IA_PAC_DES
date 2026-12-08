@@ -32,21 +32,28 @@ Uso (alias ``compact`` en el devcontainer):
   python src/03_storage/compact_to_parquet.py                  # todos los días
   python src/03_storage/compact_to_parquet.py --day 2026-03-15 # un solo día
   python src/03_storage/compact_to_parquet.py --dry-run        # no escribe nada
+  python src/03_storage/compact_to_parquet.py --prune-older-than 30  # tras compactar, borra NDJSON de >30 días
+
+Poda opcional (``--prune-older-than DAYS``, desactivada por defecto): solo tras una
+compactación CORRECTA borra los NDJSON de ``clean/`` cuyo día (year/month/day de la
+clave) tenga más de DAYS días Y ya tenga Parquet en ``parquet/``. Nunca borra un día
+sin compactar. Con ``--dry-run`` solo muestra qué borraría.
 
 Variables de entorno: S3_ENDPOINT (rustfs:9000), S3_ACCESS_KEY, S3_SECRET_KEY,
 S3_BUCKET (datalake), S3_PATH (clean, prefijo de entrada) y PARQUET_PATH
 (parquet, prefijo de salida). Mismos valores por defecto que kafka_to_rustfs.py.
 
 Código de salida: 0 si todo va bien o no hay nada que compactar; 1 si falla la
-escritura (el Parquet anterior queda intacto); 2 si ``--day``
-no tiene formato YYYY-MM-DD.
+escritura (el Parquet anterior queda intacto); 2 si ``--day`` no tiene formato
+YYYY-MM-DD o ``--prune-older-than`` es negativo.
 """
 
 import argparse
 import os
+import re
 import sys
 import uuid
-from datetime import datetime
+from datetime import date, datetime, timedelta
 
 import boto3
 import duckdb
@@ -279,9 +286,78 @@ def _cleanup_staging(client, staging_prefix: str) -> None:
     _delete_keys(client, [o["Key"] for o in _list_objects(client, staging_prefix + "/")])
 
 
+_DAY_RE = re.compile(r"year=(\d{4})/month=(\d{2})/day=(\d{2})/")
+
+
+def key_day(key: str) -> date | None:
+    """Día de la partición Hive (year/month/day) de una clave, o ``None`` si no la tiene."""
+    m = _DAY_RE.search(key)
+    if not m:
+        return None
+    try:
+        return date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+    except ValueError:
+        return None
+
+
+def keys_to_prune(keys: list[str], today: date, days: int, compacted_days: set[date]) -> list[str]:
+    """Claves NDJSON a borrar: día anterior a ``today - days`` Y ya compactado.
+
+    Función pura. Nunca incluye claves sin partición de día reconocible ni de un
+    día que no esté en ``compacted_days``.
+
+    Args:
+        keys: Claves de ``clean/`` (solo se consideran las ``.json``).
+        today: Fecha de referencia (hoy).
+        days: Antigüedad mínima en días (el día debe ser estrictamente anterior a ``today - days``).
+        compacted_days: Días que ya tienen Parquet en ``parquet/``.
+
+    Returns:
+        Claves a borrar, en el orden de entrada.
+    """
+    limite = today - timedelta(days=days)
+    out = []
+    for k in keys:
+        d = key_day(k)
+        if k.endswith(".json") and d is not None and d < limite and d in compacted_days:
+            out.append(k)
+    return out
+
+
 def _fmt(n: int) -> str:
     """Formatea un tamaño en bytes como KiB o MiB."""
     return f"{n / 1024:,.1f} KiB" if n < 1024 * 1024 else f"{n / 1024 / 1024:,.2f} MiB"
+
+
+def _prune(client, days: int, dry_run: bool) -> int:
+    """Borra (o lista, con ``dry_run``) los NDJSON antiguos cuyo día ya está en Parquet.
+
+    Args:
+        client: Cliente boto3.
+        days: Antigüedad mínima en días.
+        dry_run: Si es ``True`` solo imprime lo que borraría.
+
+    Returns:
+        Número de objetos borrados (o que se borrarían).
+    """
+    staging_root = f"{DST_PREFIX}/{STAGING_DIR}/"
+    compactados = {key_day(o["Key"]) for o in _list_objects(client, f"{DST_PREFIX}/")
+                   if o["Key"].endswith(".parquet") and not o["Key"].startswith(staging_root)}
+    compactados.discard(None)
+    claves = [o["Key"] for o in _list_objects(client, f"{SRC_PREFIX}/")]
+    borrar = keys_to_prune(claves, date.today(), days, compactados)
+    dias = sorted({key_day(k) for k in borrar})
+    accion = "[dry-run] Se borrarían" if dry_run else "Borrados"
+    print(f"Poda   : {accion} {len(borrar)} NDJSON de {len(dias)} días con más de {days} días y ya compactados"
+          + (f" ({dias[0]} .. {dias[-1]})" if dias else ""))
+    if dry_run:
+        for k in borrar[:20]:
+            print(f"         - {k}")
+        if len(borrar) > 20:
+            print(f"         ... y {len(borrar) - 20} más")
+    else:
+        _delete_keys(client, borrar)
+    return len(borrar)
 
 
 def main() -> int:
@@ -296,6 +372,9 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="Compacta NDJSON (clean/) a Parquet (parquet/)")
     ap.add_argument("--day", help="Solo ese día (YYYY-MM-DD). Por defecto, todos.")
     ap.add_argument("--dry-run", action="store_true", help="Muestra qué se haría sin escribir")
+    ap.add_argument("--prune-older-than", type=int, default=None, metavar="DAYS",
+                    help="Tras compactar con éxito, borra los NDJSON de clean/ con más de DAYS días "
+                         "cuyo día ya tenga Parquet (por defecto desactivado)")
     args = ap.parse_args()
 
     if args.day:
@@ -304,6 +383,10 @@ def main() -> int:
         except ValueError:
             print("--day debe tener formato YYYY-MM-DD")
             return 2
+
+    if args.prune_older_than is not None and args.prune_older_than < 0:
+        print("--prune-older-than debe ser >= 0")
+        return 2
 
     client = _boto_client()
     src_prefix = f"{SRC_PREFIX}/"
@@ -326,6 +409,8 @@ def main() -> int:
 
     if args.dry_run:
         print(f"[dry-run] Se escribiría Parquet (zstd) en {target}/year=/month=/day=/. Sin cambios.")
+        if args.prune_older_than is not None:
+            _prune(client, args.prune_older_than, dry_run=True)
         return 0
 
     # Escritura segura: primero a staging, se verifica y solo entonces se
@@ -360,6 +445,8 @@ def main() -> int:
     print(f"Destino: {len(dst_objs)} ficheros Parquet, {_fmt(after)} (reemplazados {borrados} objetos previos)")
     if after:
         print(f"Compresión: {before / after:.1f}x menos espacio ({_fmt(before)} -> {_fmt(after)})")
+    if args.prune_older_than is not None:
+        _prune(client, args.prune_older_than, dry_run=False)
     return 0
 
 

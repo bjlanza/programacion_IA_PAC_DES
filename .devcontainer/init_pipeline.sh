@@ -3,11 +3,11 @@
 # init_pipeline.sh — Inicializa el pipeline la PRIMERA vez (topics, bucket, jobs Flink, aliases)
 #
 # Qué hace: (1) recrea los topics Kafka de Redpanda, (2) crea el bucket de RustFS y
-#           purga datos con esquema antiguo, (3) cancela los jobs Flink anteriores, borra
+#           purga datos con esquema antiguo, y aplica INFLUX_RETENTION al bucket de InfluxDB, (3) cancela los jobs Flink anteriores, borra
 #           sus checkpoints y lanza los 3 jobs nuevos (normalización, hash-chain,
 #           analítica) con su directorio de checkpoints, (4) arranca el writer
 #           (cold path), (5) escribe .state/pipeline_inicializado, instala opcionalmente el
-#           AWS CLI (setup_s3_cli.sh) y define los aliases (sim, ui, pipeline-resume, ...).
+#           AWS CLI (setup_s3_cli.sh) y define los aliases (sim, sim-demo, ui, pipeline-resume, ...).
 #           Si el pipeline YA estaba inicializado NO purga nada por sorpresa: pregunta si se
 #           quiere reanudar (opción por defecto, no borra datos) o reiniciar de cero.
 # Uso:      source .devcontainer/init_pipeline.sh            (primera vez; con `source`
@@ -80,6 +80,7 @@ _ip_full_init() {
   echo ""
   echo ">>> [2/4] Creando bucket RustFS y purgando archivos con schema incorrecto..."
   pl_ensure_bucket 1
+  pl_ensure_influx_retention
   # (El servidor S3 es RustFS: no incluye el cliente `mc`; el bucket se crea con boto3.)
 
   # ── 3. Jobs Flink ──────────────────────────────────────────
@@ -178,6 +179,8 @@ _bg_guard() {
 bridge() { _bg_guard bridge "python src/01_ingestion/mqtt_to_redpanda_bridge.py" || return 0; python src/01_ingestion/mqtt_to_redpanda_bridge.py "$@"; }
 writer() { _bg_guard writer "python src/03_storage/kafka_to_rustfs.py" || return 0; python src/03_storage/kafka_to_rustfs.py "$@"; }
 alias sim='python src/01_ingestion/sensor_simulator.py --machines 5 --fault-rate 0.1'
+# Demo reproducible y rápida: misma secuencia siempre (seed 42), ronda cada 0,5 s y 8 % de anomalías
+alias sim-demo='python src/01_ingestion/sensor_simulator.py --machines 5 --interval 0.5 --seed 42 --anomaly-rate 0.08'
 alias compact='python src/03_storage/compact_to_parquet.py'
 alias api='uvicorn src.api.main:app --host 0.0.0.0 --port 8000 --reload'
 alias ui='streamlit run src/05_ui/app.py --server.port 8501'
@@ -276,13 +279,14 @@ stack-resources() {
 alias aliases='echo "
   Lanzadores
     sim                  Simulador de sensores (5 máquinas, fault-rate 0.1)
+    sim-demo             Demo reproducible: sim con --interval 0.5 --seed 42 --anomaly-rate 0.08
     bridge               Puente MQTT → Redpanda
     writer               Cold path: kafka_to_rustfs.py (en background: writer &)
     api                  FastAPI en :8000
     ui                   Streamlit dashboard en :8501
     nb                   JupyterLab en :8888
     docs                 Documentación web (MkDocs) en :8001
-    compact              Capa batch: NDJSON → Parquet (compact [--day YYYY-MM-DD] [--dry-run])
+    compact              Capa batch: NDJSON → Parquet (compact [--day YYYY-MM-DD] [--dry-run] [--prune-older-than DIAS])
 
   Pipeline
     pipeline-init        Inicializa el pipeline la primera vez (topics, bucket, jobs Flink, writer)
@@ -354,7 +358,7 @@ if pl_is_initialized; then
   echo "    Tras parar/reanudar el Codespace: la reanudación es automática (log: .state/reanudar.log). Comprueba con: pipeline-status"
 fi
 echo "    Comandos (detalle: aliases):"
-echo "      Lanzadores  sim | bridge | writer | api | ui | nb | docs | compact"
+echo "      Lanzadores  sim | sim-demo | bridge | writer | api | ui | nb | docs | compact"
 echo "      Pipeline    pipeline-init | pipeline-resume | pipeline-status | pipeline-reset | pipeline-verify | pipeline-verify-db | pipeline-stop"
 echo "      Flink       flink-jobs | flink-status | flink-logs | flink-restart | flink-run | flink-tm-health"
 echo "      S3/RustFS   s3 | s3api | s3-web | s3-status | writer-log"
