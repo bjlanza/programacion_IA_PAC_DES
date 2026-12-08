@@ -7,8 +7,7 @@ y los [ejercicios prácticos](05_ejercicios_practicos.md), sin repetirlos.
     - **Nivel:** básico (el siguiente es el [intermedio](07_retos_intermedios.md) y después el [avanzado](08_retos_avanzados.md)).
     - **Requisitos:** Codespace arrancado y `source .devcontainer/init_pipeline.sh` ejecutado una vez; haber leído la [ficha técnica](02_ficha_tecnica.md).
     - **Tiempo estimado:** 3-4 horas en total (preguntas: 1 h; tareas: 2-3 h).
-    - **Cómo entregar:** un único documento (PDF o Markdown) con capturas de pantalla, la salida de los comandos
-      (texto, no solo foto) y explicaciones de 2-5 líneas con tus palabras. Indica siempre el comando que has usado.
+    - **Autoestudio:** Son retos de autoestudio: no hay que entregar nada; úsalos para practicar y comprobar lo que sabes.
 
 !!! tip "Antes de empezar"
     Si algo no responde, consulta la [guía de depuración](03_debug_guide.md) y el [smoke test](00_smoke_test_checklist.md).
@@ -52,7 +51,7 @@ Responde con tus palabras y, cuando se pida, con evidencia del sistema en marcha
 
 ## Tareas
 
-Cada tarea indica **objetivo**, **pasos**, **entregable** y **criterio de evaluación**.
+Cada tarea indica **objetivo**, **pasos** y **Lo has conseguido si…**, una comprobación para que valides tú mismo el resultado.
 
 ### Tarea B1. Mapa de servicios
 
@@ -63,8 +62,7 @@ Cada tarea indica **objetivo**, **pasos**, **entregable** y **criterio de evalua
     1. Ejecuta `dps` y `resources`.
     2. Abre en el navegador Redpanda Console, Flink UI, Grafana, Prometheus y la consola de RustFS (pestaña **Ports** del Codespace).
     3. Completa una tabla: servicio, puerto host, puerto contenedor, para qué sirve.
-- **Entregable:** la tabla y la salida de `dps` y `resources`.
-- **Criterio:** todos los servicios de la [ficha técnica](02_ficha_tecnica.md) aparecen con sus puertos correctos.
+- **Lo has conseguido si…** tu tabla incluye todos los servicios de la [ficha técnica](02_ficha_tecnica.md) con sus puertos correctos.
 
 ### Tarea B2. Simulador reproducible
 
@@ -75,8 +73,7 @@ Cada tarea indica **objetivo**, **pasos**, **entregable** y **criterio de evalua
     1. Ejecuta dos veces `python src/01_ingestion/sensor_simulator.py --machines 2 --once --seed 42 --reset-chain` y guarda la salida.
     2. Repite con `--seed 43`.
     3. Compara: ¿qué coincide y qué cambia? Revisa el `--help` para entender cada opción.
-- **Entregable:** las cuatro salidas (o sus fragmentos relevantes) y una explicación breve.
-- **Criterio:** identifica correctamente qué parte depende de la semilla y qué parte (marcas de tiempo, hashes) no tiene por qué coincidir y por qué.
+- **Lo has conseguido si…** sabes decir qué parte de la salida depende de la semilla y qué parte (marcas de tiempo, hashes) no tiene por qué coincidir, y por qué.
 
 ??? tip "Pista"
     Los hashes dependen del mensaje anterior. Con `--reset-chain` la cadena empieza de cero.
@@ -87,8 +84,7 @@ Cada tarea indica **objetivo**, **pasos**, **entregable** y **criterio de evalua
 
 - **Objetivo:** ver el mensaje crudo antes de que el pipeline lo toque.
 - **Pasos:** instala el cliente con `mqtt-install` (una sola vez), lanza `mqtt-sub` en un terminal y `sim` en otro durante un minuto.
-- **Entregable:** captura de 5 mensajes y una tabla con el tipo y el significado de cada campo.
-- **Criterio:** cada campo está explicado y se distingue qué es dato del sensor y qué es metadato de integridad.
+- **Lo has conseguido si…** puedes explicar cada campo y distinguir qué es dato del sensor y qué es metadato de integridad.
 
 ### Tarea B4. Topics, mensajes y DLQ
 
@@ -99,8 +95,7 @@ Cada tarea indica **objetivo**, **pasos**, **entregable** y **criterio de evalua
     1. Con `sim` en marcha, abre la Redpanda Console y localiza el mismo `device_id` en `sensors_raw` y `sensors_clean`.
     2. Lanza el simulador un rato con `--fault-rate 0.4` y busca mensajes en `sensors_invalid`.
     3. Anota el campo `reason` de tres mensajes distintos.
-- **Entregable:** capturas de ambos topics y de tres entradas del DLQ.
-- **Criterio:** explica por qué se rechazó cada mensaje y qué parte del pipeline lo hizo.
+- **Lo has conseguido si…** puedes explicar por qué se rechazó cada mensaje y qué parte del pipeline lo hizo.
 
 ### Tarea B5. Conversión de unidades con pandas
 
@@ -108,8 +103,7 @@ Cada tarea indica **objetivo**, **pasos**, **entregable** y **criterio de evalua
 
 - **Objetivo:** reproducir en un notebook la normalización de Flink.
 - **Pasos:** abre `nb`, crea un notebook nuevo en `notebooks/` (no lo subas al repositorio si no te lo piden), consume 50 mensajes de `sensors_raw` con `confluent_kafka` (o léelos de los ficheros NDJSON), aplica tu propia conversión a Celsius y compara con `temperature_c` de `sensors_clean`.
-- **Entregable:** el código y una tabla con la diferencia máxima observada.
-- **Criterio:** diferencias inferiores al redondeo; se explica cualquier discrepancia.
+- **Lo has conseguido si…** las diferencias son inferiores al redondeo y sabes explicar cualquier discrepancia.
 
 ### Tarea B6. Mirar el datalake
 
@@ -117,8 +111,7 @@ Cada tarea indica **objetivo**, **pasos**, **entregable** y **criterio de evalua
 
 - **Objetivo:** localizar ficheros y entender el particionado.
 - **Pasos:** `rustfs-status`, `s3 ls s3://datalake/ --recursive` y abre `s3web start` para verlo en el navegador. Cuenta ficheros y tamaño por hora.
-- **Entregable:** salida de los comandos y captura de `s3web`.
-- **Criterio:** se identifica cada nivel de la ruta y qué proceso escribe los ficheros.
+- **Lo has conseguido si…** identificas cada nivel de la ruta en `s3web` y qué proceso escribe los ficheros.
 
 ### Tarea B7. Primeras consultas SQL con DuckDB
 
@@ -126,8 +119,7 @@ Cada tarea indica **objetivo**, **pasos**, **entregable** y **criterio de evalua
 
 - **Objetivo:** consultar el cold path con SQL.
 - **Pasos:** en Python (consola o notebook) usa `duckdb` con `read_json` y `hive_partitioning=true` sobre el NDJSON del datalake (el ejercicio 5.2 de [ejercicios prácticos](05_ejercicios_practicos.md) explica la conexión a S3). Escribe tres consultas: (a) lecturas por máquina, (b) temperatura máxima por máquina, (c) las cinco lecturas más altas de la última hora.
-- **Entregable:** las tres consultas y sus resultados.
-- **Criterio:** las consultas funcionan, usan `GROUP BY`/`ORDER BY` correctamente y los resultados se interpretan.
+- **Lo has conseguido si…** las consultas devuelven resultados, usan `GROUP BY`/`ORDER BY` y sabes interpretar lo que muestran.
 
 ??? tip "Pista"
     `s3_endpoint`, `s3_url_style='path'` y `s3_use_ssl=false` son los ajustes de DuckDB que suelen faltar con RustFS.
@@ -138,8 +130,7 @@ Cada tarea indica **objetivo**, **pasos**, **entregable** y **criterio de evalua
 
 - **Objetivo:** adquirir el hábito de leer logs antes de preguntar.
 - **Pasos:** ejecuta `flink-status`, `flink-logs`, `rustfs-log` y `dc logs grafana`. Apaga el puente (`Ctrl+C` en `bridge`) un minuto y observa qué cambia en la Redpanda Console, en Grafana y en los logs. Vuelve a lanzarlo.
-- **Entregable:** descripción de la secuencia observada con tres líneas de log relevantes.
-- **Criterio:** relaciona correctamente causa y síntomas en los distintos servicios.
+- **Lo has conseguido si…** puedes relacionar la causa con los síntomas que ves en los distintos servicios.
 
 ### Tarea B9. Recorrer el dashboard
 
@@ -147,18 +138,20 @@ Cada tarea indica **objetivo**, **pasos**, **entregable** y **criterio de evalua
 
 - **Objetivo:** conocer la web Streamlit y el dashboard de Grafana.
 - **Pasos:** lanza `ui` y `api`, abre cada pestaña de Streamlit y el dashboard "Salud del pipeline" de Grafana. Para cada una, anota qué fuente de datos usa y qué pregunta responde.
-- **Entregable:** una tabla de pestaña/panel, fuente de datos y utilidad, con dos capturas.
-- **Criterio:** las fuentes de datos están bien identificadas (InfluxDB, RustFS, Prometheus, API).
+- **Lo has conseguido si…** sabes qué fuente alimenta cada pestaña o panel (InfluxDB, RustFS, Prometheus, API).
 
 ---
 
-## Rúbrica general
+## Autoevaluación
 
-| Criterio | Insuficiente | Suficiente | Excelente |
-|---|---|---|---|
-| Corrección técnica | Respuestas erróneas o sin evidencia | Correctas en lo esencial, con alguna imprecisión | Precisas y contrastadas con el sistema real |
-| Evidencias | Sin capturas ni salidas de comandos | Capturas o salidas de la mayoría de tareas | Evidencias completas, legibles y con el comando usado |
-| Comprensión | Copia comandos sin explicar | Explica qué hace cada paso | Relaciona los resultados con la arquitectura |
-| Presentación | Desordenado | Ordenado y legible | Claro, conciso y bien estructurado |
+Tras este nivel deberías ser capaz de:
+
+- [ ] Nombrar los servicios del stack, sus puertos y para qué sirve cada uno.
+- [ ] Reproducir el simulador con una semilla y explicar qué cambia y qué no entre ejecuciones.
+- [ ] Describir los campos de un mensaje de Kafka y distinguir dato de sensor y metadato de integridad.
+- [ ] Explicar por qué un mensaje acaba en el DLQ y qué parte del pipeline lo rechaza.
+- [ ] Localizar los ficheros Parquet en RustFS y decir qué proceso los escribe.
+- [ ] Escribir consultas básicas en DuckDB o Flux con `GROUP BY` y `ORDER BY`.
+- [ ] Saber qué fuente de datos alimenta cada pestaña de Streamlit y cada panel de Grafana.
 
 Siguiente nivel: [Tareas y preguntas intermedias](07_retos_intermedios.md).

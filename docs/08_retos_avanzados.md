@@ -1,15 +1,13 @@
 # Tareas y preguntas avanzadas
 
 Retos de diseño y de ingeniería: ampliar el pipeline, evaluarlo con rigor y defender decisiones.
-Requieren haber superado los niveles [básico](06_retos_basicos.md) e [intermedio](07_retos_intermedios.md).
+Requieren haber practicado los niveles [básico](06_retos_basicos.md) e [intermedio](07_retos_intermedios.md).
 
 !!! info "Ficha del nivel"
     - **Nivel:** avanzado.
     - **Requisitos:** soltura con Flink (Table API y DataStream), Kafka, DuckDB, `git` y `uv`; haber leído la [ficha técnica](02_ficha_tecnica.md) y las [preguntas de teoría](04_preguntas_teoria.md).
-    - **Tiempo estimado:** 15-20 horas (preguntas: 3 h; tareas: 12-17 h). Elige las tareas con tu tutor si el tiempo es limitado.
-    - **Cómo entregar:** un informe técnico (Markdown o PDF) con diseño, decisiones y alternativas descartadas,
-      el `git diff` o el enlace a la rama, resultados medidos y una sección de limitaciones. Los resultados numéricos
-      deben ser reproducibles: indica semillas, comandos y versiones.
+    - **Tiempo estimado:** 15-20 horas (preguntas: 3 h; tareas: 12-17 h). Elige las tareas que más te interesen si el tiempo es limitado.
+    - **Autoestudio:** Son retos de autoestudio: no hay que entregar nada; úsalos para practicar y comprobar lo que sabes.
 
 !!! warning "Trabaja en una rama"
     Estas tareas tocan jobs, esquema y CI. No cambies `main`. Antes de probar cambios de esquema, ten claro cómo
@@ -33,7 +31,7 @@ Requieren haber superado los niveles [básico](06_retos_basicos.md) e [intermedi
 7. **Evolución de esquema.** Añadir un campo `humidity` opcional, ¿qué componentes lo tolerarían sin cambios y cuáles romperían? ¿Cómo afecta al cálculo del hash y a la verificación de mensajes antiguos?
 8. **Compatibilidad.** Distingue cambios *backward*, *forward* y *full compatible* con ejemplos del esquema de este proyecto.
 9. **Ground truth.** El simulador no marca los episodios en el payload, solo en su log. ¿Por qué es una buena práctica para evaluar un detector? ¿Qué sesgos tiene este "ground truth" sintético frente a datos reales?
-10. **Métricas de detección.** Con anomalías raras, ¿por qué la *accuracy* engaña? Compara precisión, *recall*, F1 y PR-AUC, y explica qué significa un "acierto" cuando el episodio dura varios minutos (evaluación por evento frente a por punto).
+10. **Métricas de detección.** Con anomalías raras, ¿por qué la *accuracy* engaña? Compara precisión, *recall*, F1 y PR-AUC, y explica qué significa un "acierto" cuando el episodio dura varios minutos (valoración por evento frente a por punto).
 11. **Fuga de información.** Al entrenar con una semilla y evaluar con otra, ¿qué evitas? ¿Qué pasa si entrenas y evalúas sobre ventanas solapadas de la misma serie?
 12. **Detectores.** Compara z-score deslizante, IsolationForest y un modelo de pronóstico con residuos. ¿Cuál detecta mejor `sensor_congelado` y por qué suele fallar con medias o varianzas?
 
@@ -59,8 +57,7 @@ Requieren haber superado los niveles [básico](06_retos_basicos.md) e [intermedi
     2. Publica el resultado en un topic nuevo (por ejemplo, `sensors_scored`) con `device_id`, `ts`, `temperature_c`, `score`.
     3. Crea el topic, registra el job para que lo lance el script de inicio (`flink-restart`) y comprueba su estado (`flink-jobs`, `flink-status`).
     4. Documenta límites: arranque en frío, varianza cero (sensor congelado), mensajes tardíos.
-- **Entregable:** código del job, captura de Flink UI, muestra del topic y diseño con alternativas.
-- **Criterio:** funciona de forma continua, tolera varianza cero sin dividir por cero y se justifica el tamaño de ventana.
+- **Lo has conseguido si…** el job funciona de forma continua, ves resultados en el topic, tolera varianza cero sin dividir por cero y puedes justificar el tamaño de ventana.
 
 ??? tip "Pista"
     El job de analítica ya usa `WATERMARK` y ventanas; parte de su estructura. Para ventanas deslizantes mira `HOP` en Flink SQL o `OVER` con rango.
@@ -71,8 +68,7 @@ Requieren haber superado los niveles [básico](06_retos_basicos.md) e [intermedi
 
 - **Objetivo:** razonar sobre garantías con evidencia.
 - **Pasos:** provoca un fallo controlado (`flink-restart` o `reanudar`) con el pipeline en marcha. Mide duplicados en InfluxDB y en el cold path. Propón dos diseños (idempotente y transaccional) para eliminarlos y compara coste, latencia y complejidad.
-- **Entregable:** medición, tabla comparativa y recomendación argumentada.
-- **Criterio:** las mediciones respaldan el diseño y se identifican los puntos del flujo donde se rompe la garantía.
+- **Lo has conseguido si…** tus mediciones respaldan el diseño y sabes señalar los puntos del flujo donde se rompe la garantía.
 
 ### Tarea A3. Evolución de esquema: campo `humidity` de extremo a extremo
 
@@ -80,8 +76,7 @@ Requieren haber superado los niveles [básico](06_retos_basicos.md) e [intermedi
 
 - **Objetivo:** añadir un campo opcional sin romper el sistema.
 - **Pasos:** en una rama, (1) añade `humidity` al simulador, (2) decide si entra en el cálculo del hash y cómo mantienes la verificación de mensajes antiguos, (3) actualiza `validators.py`, el puente, los jobs de normalización y analítica, el sink (cold path y Parquet) y la visualización, (4) amplía los tests y comprueba con `verify` y `verify-db`.
-- **Entregable:** `git diff` completo, plan de migración con orden de despliegue y resultado de las pruebas.
-- **Criterio:** los mensajes antiguos y nuevos conviven, la cadena sigue verificándose y los tests cubren ambos formatos.
+- **Lo has conseguido si…** los mensajes antiguos y nuevos conviven, ves crecer `sensors_verified` y los tests cubren ambos formatos.
 
 ### Tarea A4. Detector de anomalías evaluado con ground truth
 
@@ -93,17 +88,15 @@ Requieren haber superado los niveles [básico](06_retos_basicos.md) e [intermedi
     2. Construye un fichero de etiquetas (máquina, inicio, fin, tipo) a partir del log.
     3. Entrena (por ejemplo, IsolationForest o un residuo de pronóstico) con una semilla y evalúa con otra.
     4. Calcula precisión, *recall* y F1 por punto y por evento, y desglosa por tipo de episodio.
-- **Entregable:** notebook o script, tabla de métricas y análisis de errores (qué tipos se escapan y por qué).
-- **Criterio:** separación correcta entrenamiento/evaluación, métricas por evento y análisis crítico. Revisa también el modelo de la API (`src/api/anomaly_model.py`) como referencia.
+- **Lo has conseguido si…** separas bien entrenamiento y prueba, calculas métricas por evento y sabes analizar qué anomalías se escapan. Revisa también el modelo de la API (`src/api/anomaly_model.py`) como referencia.
 
 ### Tarea A5. Particiones y programación de la compactación
 
 `dificultad: media-alta · tiempo: 3 h`
 
 - **Objetivo:** diseñar la operación de la capa batch.
-- **Pasos:** analiza `compact_to_parquet.py` (idempotencia, opciones `--day` y `--dry-run`). Propón una planificación (cron o DAG de Airflow descrito en pseudocódigo o YAML en tu informe) con reintentos, ventana de seguridad para datos tardíos y alertas. Mide cuántos ficheros y bytes genera un día con `s3 ls ... --summarize`.
-- **Entregable:** diseño, estimación de volumen a 10 y 1.000 máquinas y plan de pruebas.
-- **Criterio:** la planificación es idempotente, contempla fallos y está respaldada por números.
+- **Pasos:** analiza `compact_to_parquet.py` (idempotencia, opciones `--day` y `--dry-run`). Propón una planificación (cron o DAG de Airflow descrito en pseudocódigo o YAML en tus notas) con reintentos, ventana de seguridad para datos tardíos y alertas. Mide cuántos ficheros y bytes genera un día con `s3 ls ... --summarize`.
+- **Lo has conseguido si…** puedes defender que la planificación es idempotente, qué pasa ante fallos y con qué números lo respaldas.
 
 ### Tarea A6. Regla de alertado en Prometheus
 
@@ -111,8 +104,7 @@ Requieren haber superado los niveles [básico](06_retos_basicos.md) e [intermedi
 
 - **Objetivo:** definir una alerta de síntoma sobre el pipeline.
 - **Pasos:** en tu rama, diseña una regla (por ejemplo, lag de consumidor sostenido más de 5 minutos, o ausencia de mensajes en `sensors_raw`). Escribe el YAML de reglas, la expresión PromQL y la referencia desde `.devcontainer/prometheus/prometheus.yml` (`rule_files`). Reinicia Prometheus (`dc restart prometheus`), provoca la condición apagando `bridge` o los jobs y comprueba que se dispara en la pestaña *Alerts*.
-- **Entregable:** reglas, `git diff`, captura de la alerta en estado *firing* y razonamiento sobre umbral y `for:`.
-- **Criterio:** la alerta se dispara cuando debe y no genera falsos positivos en funcionamiento normal.
+- **Lo has conseguido si…** la alerta aparece en *firing* cuando provocas el fallo y no salta en funcionamiento normal.
 
 ### Tarea A7. Análisis de recursos y coste en el Codespace
 
@@ -120,8 +112,7 @@ Requieren haber superado los niveles [básico](06_retos_basicos.md) e [intermedi
 
 - **Objetivo:** medir y dimensionar.
 - **Pasos:** con el pipeline en régimen, ejecuta `resources`, `tm-health` y consulta los límites de memoria de `docker-compose.yml`. Mide durante 15 minutos el consumo de cada contenedor. Identifica los tres mayores consumidores, propón límites razonables y estima qué tamaño de máquina (núcleos/RAM) hace falta para 5, 50 y 500 máquinas simuladas.
-- **Entregable:** tablas de medición, propuesta de límites y justificación del tamaño.
-- **Criterio:** hay mediciones reales, se distinguen reserva y uso y se razona la extrapolación.
+- **Lo has conseguido si…** tienes mediciones reales, distingues reserva de uso y sabes razonar la extrapolación.
 
 ### Tarea A8. Revisión de seguridad
 
@@ -129,8 +120,7 @@ Requieren haber superado los niveles [básico](06_retos_basicos.md) e [intermedi
 
 - **Objetivo:** auditar credenciales, puertos y superficie de exposición.
 - **Pasos:** inventaría credenciales en `.devcontainer/.env.example` y los puertos expuestos (`dps`, pestaña **Ports**). Para cada servicio indica riesgo, mitigación inmediata y mitigación en producción (secretos gestionados, TLS, autenticación en MQTT y Redpanda, red interna, rotación). Comprueba qué puertos deberían quedar privados.
-- **Entregable:** matriz de riesgos, y propuesta priorizada de cambios (sin aplicarlos en `main`).
-- **Criterio:** riesgos priorizados con criterio, sin exponer secretos reales en el informe.
+- **Lo has conseguido si…** puedes explicar por qué priorizas unos riesgos sobre otros, sin exponer secretos reales.
 
 ### Tarea A9. Documentar un módulo para la referencia de MkDocs
 
@@ -138,8 +128,7 @@ Requieren haber superado los niveles [básico](06_retos_basicos.md) e [intermedi
 
 - **Objetivo:** mejorar la documentación generada desde el código.
 - **Pasos:** elige un módulo con docstrings incompletos (o el nuevo job de A1 o el validador de I8), documenta todas las funciones con estilo Google (`Args`, `Returns`, `Raises`, ejemplos) y comprueba que aparece en la [referencia del código](referencia/index.md) con `docs` (puerto 8001) o con `mkdocs build --strict`.
-- **Entregable:** `git diff` y captura de la página generada.
-- **Criterio:** la compilación estricta no emite avisos y los docstrings explican el "por qué", no solo el "qué".
+- **Lo has conseguido si…** `mkdocs build --strict` no emite avisos y tus docstrings explican el "por qué", no solo el "qué".
 
 ### Tarea A10. Integración continua con pytest
 
@@ -147,22 +136,24 @@ Requieren haber superado los niveles [básico](06_retos_basicos.md) e [intermedi
 
 - **Objetivo:** que cada cambio ejecute las pruebas automáticamente.
 - **Pasos:** revisa `.github/workflows/docs.yml` como modelo y diseña un job de GitHub Actions que instale el entorno con `uv sync --frozen`, ejecute los tests que no necesitan servicios (`test_processing.py`, `test_simulator_realism.py`, `test_hash_chain_e2e.py`, `test_compaction.py` si procede) y falle si algún test falla. Valora caché de uv, matriz de versiones de Python y cobertura.
-- **Entregable:** YAML propuesto (en tu informe o rama), ejecución verde en tu fork y justificación de qué tests se excluyen y por qué.
-- **Criterio:** el flujo es reproducible, rápido y separa pruebas unitarias de pruebas que requieren el stack.
+- **Lo has conseguido si…** el flujo se ejecuta en verde en tu fork, es rápido y separa pruebas unitarias de pruebas que requieren el stack.
 
 ??? tip "Pista"
     Los tests que necesitan Kafka, InfluxDB o RustFS corren contra el stack; distínguelos de los que son puros antes de decidir qué ejecutar en CI.
 
 ---
 
-## Rúbrica general
+## Autoevaluación
 
-| Criterio | Insuficiente | Suficiente | Excelente |
-|---|---|---|---|
-| Diseño | Sin alternativas ni límites | Una solución razonada | Alternativas comparadas con criterios y límites explícitos |
-| Implementación | No funciona o no es reproducible | Funciona en el caso principal | Funciona, reproducible, con tests y reversible |
-| Rigor experimental | Sin mediciones | Mediciones puntuales | Semillas, comandos y métricas reproducibles |
-| Operación y seguridad | Ignora fallos y riesgos | Contempla los fallos principales | Plan de fallos, observabilidad y riesgos priorizados |
-| Comunicación | Informe confuso | Informe claro | Informe conciso, con diagramas y conclusiones accionables |
+Tras este nivel deberías ser capaz de:
 
-Vuelve a los niveles anteriores: [básico](06_retos_basicos.md) e [intermedio](07_retos_intermedios.md).
+- [ ] Diseñar un job de detección en streaming y justificar el tamaño de ventana y el tratamiento de casos límite.
+- [ ] Medir latencia o garantías de entrega y señalar dónde se rompen.
+- [ ] Evolucionar el esquema de los mensajes manteniendo la compatibilidad con los antiguos.
+- [ ] Evaluar un detector de anomalías con métricas por evento (precisión, *recall*, F1) y explicar por qué la *accuracy* engaña.
+- [ ] Escribir una regla de alerta en Prometheus y razonar su umbral y su `for:`.
+- [ ] Estimar recursos y volumen al escalar de 10 a 1.000 máquinas.
+- [ ] Priorizar riesgos de seguridad y operación sin exponer secretos.
+- [ ] Describir un flujo de CI que separe pruebas unitarias de las que necesitan el stack.
+
+Si quieres repasar, vuelve a los niveles [básico](06_retos_basicos.md) e [intermedio](07_retos_intermedios.md).

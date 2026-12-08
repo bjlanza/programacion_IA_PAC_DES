@@ -7,8 +7,7 @@ Retos que exigen modificar el sistema, medirlo y justificar decisiones. Parten d
     - **Nivel:** intermedio.
     - **Requisitos:** haber completado los retos básicos; saber lanzar y relanzar jobs Flink (`flink-restart`, `flink-jobs`); nociones de SQL y de `git`.
     - **Tiempo estimado:** 8-10 horas (preguntas: 2 h; tareas: 6-8 h).
-    - **Cómo entregar:** documento con capturas, salida de comandos, los **diffs** de los ficheros que modifiques
-      (`git diff` pegado como texto) y una explicación breve de cada decisión. Trabaja en una rama propia.
+    - **Autoestudio:** Son retos de autoestudio: no hay que entregar nada; úsalos para practicar y comprobar lo que sabes.
 
 !!! warning "Cuida el entorno"
     Muchas tareas cambian configuración o jobs. Anota siempre cómo dejar el sistema como estaba y comprueba
@@ -58,8 +57,7 @@ Retos que exigen modificar el sistema, medirlo y justificar decisiones. Parten d
     1. Localiza dónde se lee `ALERT_THRESHOLD` (job de analítica, API y Streamlit) y en qué proceso corre cada uno.
     2. Cambia el valor en `.devcontainer/.env` (este fichero no va a git) a 75 y averigua qué procesos debes reiniciar (API, Streamlit, job Flink) para que el cambio surta efecto.
     3. Demuestra el efecto: ¿qué máquinas pasan a alerta con 75 y no con 80?
-- **Entregable:** lista de ficheros consultados, procesos reiniciados y evidencia (`/alerts`, pestaña Alertas) antes y después.
-- **Criterio:** el cambio es coherente en los tres componentes y se restaura el valor original.
+- **Lo has conseguido si…** el cambio se refleja igual en los tres componentes y puedes restaurar el valor original (`verify` sigue en verde).
 
 ??? tip "Pista"
     Los jobs de Flink se lanzan dentro del contenedor del JobManager, que ve el entorno del compose, no el de tu terminal.
@@ -70,8 +68,7 @@ Retos que exigen modificar el sistema, medirlo y justificar decisiones. Parten d
 
 - **Objetivo:** construir un panel útil sobre Prometheus o InfluxDB.
 - **Pasos:** en el dashboard "Salud del pipeline" (o en uno nuevo) añade un panel que muestre, por ejemplo, la tasa de mensajes por segundo en `sensors_raw` o la temperatura media por máquina. Ponle título, unidades y umbrales de color. Guarda el JSON del panel.
-- **Entregable:** captura y JSON del panel (sin credenciales).
-- **Criterio:** el panel responde a una pregunta operativa concreta, con unidades y leyendas correctas. Consulta [Grafana endpoints](05_grafana_endpoints.md) para las fuentes disponibles.
+- **Lo has conseguido si…** el panel responde a una pregunta operativa concreta, con unidades y leyendas correctas. Consulta [Grafana endpoints](05_grafana_endpoints.md) para las fuentes disponibles.
 
 ### Tarea I3. NDJSON frente a Parquet con DuckDB
 
@@ -83,8 +80,7 @@ Retos que exigen modificar el sistema, medirlo y justificar decisiones. Parten d
     2. Comprueba con `s3 ls s3://datalake/parquet/ --recursive` lo generado.
     3. Escribe una consulta DuckDB que compare, para el mismo día, el número de filas y la media por máquina leyendo NDJSON y leyendo Parquet.
     4. Mide el tiempo y los bytes leídos de cada una.
-- **Entregable:** consultas, tabla de resultados (filas, tiempo, tamaño) y una conclusión.
-- **Criterio:** los recuentos coinciden o se explica la diferencia (por ejemplo, ficheros todavía sin compactar).
+- **Lo has conseguido si…** los recuentos de ambas rutas coinciden o sabes explicar la diferencia (por ejemplo, ficheros todavía sin compactar).
 
 ### Tarea I4. Cazar un episodio del simulador
 
@@ -95,8 +91,7 @@ Retos que exigen modificar el sistema, medirlo y justificar decisiones. Parten d
     1. Lanza `sim` guardando su salida (`sim 2>&1 | tee /tmp/sim.log`) con una tasa alta de anomalías: `python src/01_ingestion/sensor_simulator.py --machines 5 --fault-rate 0 --anomaly-rate 0.05 --seed 7 2>&1 | tee /tmp/sim.log`.
     2. Busca las líneas `EPISODIO inicio` y `EPISODIO fin` (`grep EPISODIO /tmp/sim.log`).
     3. Para un episodio concreto, localiza en Grafana o Streamlit la ventana de tiempo correspondiente y describe qué se ve según el tipo (`sobrecalentamiento`, `sensor_congelado`, `picos`, `oscilacion`).
-- **Entregable:** línea del log, captura de la gráfica y análisis de 5-8 líneas.
-- **Criterio:** hora del episodio, máquina y tipo coinciden con lo observado en los datos.
+- **Lo has conseguido si…** la hora, la máquina y el tipo del episodio del log coinciden con lo que ves en la gráfica.
 
 ### Tarea I5. Nueva ventana en Flink SQL
 
@@ -107,8 +102,7 @@ Retos que exigen modificar el sistema, medirlo y justificar decisiones. Parten d
     1. En una rama, copia el job de analítica a otro fichero en `jobs/` (por ejemplo, con ventana de 5 minutos o ventana deslizante `HOP`) y deja que escriba a un `measurement` distinto.
     2. Lanza el job con `flink-run -py /opt/flink/jobs/<tu_job>.py -d` (o con `flink-restart` si lo registras).
     3. Comprueba con `flink-jobs` y en Flink UI que está RUNNING, y compara en InfluxDB ambas agregaciones.
-- **Entregable:** `git diff`, captura de Flink UI y comparación de ambas series.
-- **Criterio:** el job corre sin errores, el nuevo `measurement` tiene sentido y no se rompe el job original.
+- **Lo has conseguido si…** el job corre sin errores en Flink UI, ves el nuevo `measurement` con datos coherentes y el job original sigue funcionando.
 
 ??? tip "Pista"
     El job se monta desde `jobs/` en el contenedor; si no ves tu fichero, revisa los volúmenes en `docker-compose.yml`.
@@ -119,8 +113,7 @@ Retos que exigen modificar el sistema, medirlo y justificar decisiones. Parten d
 
 - **Objetivo:** extraer indicadores de Redpanda y Flink con PromQL.
 - **Pasos:** con `prom-targets` comprueba que los *targets* están `up`. En la UI de Prometheus (puerto 19090) escribe consultas para: (a) mensajes por segundo producidos en `sensors_raw`, (b) lag por grupo de consumidores, (c) uso de memoria *heap* del TaskManager, (d) checkpoints completados. Explica cada métrica.
-- **Entregable:** cuatro consultas, capturas del resultado y una frase por consulta.
-- **Criterio:** se usa `rate`/`increase` donde corresponde y se explican las etiquetas usadas.
+- **Lo has conseguido si…** tus consultas usan `rate`/`increase` donde corresponde y sabes explicar las etiquetas que filtras.
 
 ??? tip "Pista"
     En la pestaña *Graph* de Prometheus, el autocompletado muestra las métricas disponibles; busca por `redpanda_` y `flink_`.
@@ -131,8 +124,7 @@ Retos que exigen modificar el sistema, medirlo y justificar decisiones. Parten d
 
 - **Objetivo:** provocar y detectar una alteración.
 - **Pasos:** usando las funciones de `src/processing/hash_chain.py` (`compute_hash`, `verify_chain`) y un fichero NDJSON del datalake, (1) verifica una cadena real, (2) altera la temperatura de un mensaje intermedio, (3) comprueba qué mensajes dejan de verificarse, (4) recalcula los hashes posteriores y razona por qué entonces la cadena vuelve a ser válida. Después revisa la pestaña "Hash Chain" de Streamlit.
-- **Entregable:** código, salidas antes y después y una nota sobre las limitaciones del esquema.
-- **Criterio:** se identifica el primer mensaje roto y se explica por qué recalcular la cadena evita la detección.
+- **Lo has conseguido si…** detectas el primer mensaje roto y sabes explicar por qué recalcular la cadena evitaría la detección.
 
 ### Tarea I8. Tests con pytest para un validador nuevo
 
@@ -140,8 +132,7 @@ Retos que exigen modificar el sistema, medirlo y justificar decisiones. Parten d
 
 - **Objetivo:** escribir código y pruebas a la vez.
 - **Pasos:** en una rama, añade a `src/processing/validators.py` una regla nueva (por ejemplo, `device_id` con formato `machine-NNN`, o rango válido de temperatura por unidad) con docstring estilo Google. Crea sus tests en `tests/` siguiendo el estilo de `test_processing.py` y ejecútalos con `python -m uv run pytest tests/test_processing.py -q`.
-- **Entregable:** `git diff` del validador y los tests, y la salida de pytest.
-- **Criterio:** al menos un caso válido, uno inválido y un caso límite; los tests existentes siguen pasando.
+- **Lo has conseguido si…** tienes al menos un caso válido, uno inválido y un caso límite, y pytest sigue en verde con los tests existentes.
 
 ### Tarea I9. Añadir una dependencia con uv
 
@@ -149,8 +140,7 @@ Retos que exigen modificar el sistema, medirlo y justificar decisiones. Parten d
 
 - **Objetivo:** gestionar el entorno de forma reproducible.
 - **Pasos:** elige una librería útil (por ejemplo, `tabulate` o `rich`), añádela con `uv add`, úsala en un script pequeño, y observa qué cambia en `pyproject.toml` y `uv.lock`. Después ejecuta `uv sync --frozen`. Revierte el cambio.
-- **Entregable:** `git diff --stat` y una explicación de por qué el lock fija versiones.
-- **Criterio:** se entiende la diferencia entre dependencias de ejecución y de grupo (`dev`, `docs`).
+- **Lo has conseguido si…** sabes explicar la diferencia entre dependencias de ejecución y de grupo (`dev`, `docs`).
 
 ### Tarea I10. Duplicados tras reanudar (at-least-once)
 
@@ -158,19 +148,21 @@ Retos que exigen modificar el sistema, medirlo y justificar decisiones. Parten d
 
 - **Objetivo:** observar y cuantificar duplicados.
 - **Pasos:** con el pipeline recibiendo datos, detén y reanuda el Codespace (alias `reanudar` o `resume`, si está disponible; si no, simula con `flink-restart`). Consulta el cold path con DuckDB buscando pares `(device_id, ts)` repetidos y mira el estado con `estado` o `flink-status`. Cuantifica cuántos duplicados hay y en qué tramo temporal.
-- **Entregable:** consulta de detección, recuento y propuesta de deduplicación (en SQL o en la lectura).
-- **Criterio:** los duplicados se localizan correctamente y la propuesta no pierde lecturas legítimas.
+- **Lo has conseguido si…** tu consulta localiza los duplicados y la deduplicación propuesta no elimina lecturas legítimas.
 
 ---
 
-## Rúbrica general
+## Autoevaluación
 
-| Criterio | Insuficiente | Suficiente | Excelente |
-|---|---|---|---|
-| Funcionamiento | El cambio no funciona o rompe el pipeline | Funciona en el caso principal | Funciona, es reversible y se verifica con `verify` |
-| Justificación | Sin explicar decisiones | Explica qué se hizo | Explica alternativas y compromisos |
-| Evidencias | Faltan diffs o salidas | Diffs y salidas de la mayoría | Reproducible por otra persona siguiendo el informe |
-| Calidad de código | Sin docstrings ni tests | Docstrings o tests básicos | Docstrings Google, tests con casos límite |
-| Observabilidad | No se mide nada | Se consultan métricas o logs | Se correlacionan métricas, logs y datos |
+Tras este nivel deberías ser capaz de:
+
+- [ ] Cambiar un umbral o parámetro de forma coherente en jobs, API y UI, y volver al estado original.
+- [ ] Crear un panel de Grafana que responda a una pregunta operativa, con unidades y leyendas.
+- [ ] Comparar el cold path (Parquet con DuckDB) con el hot path (InfluxDB) y explicar las diferencias.
+- [ ] Escribir un job Flink nuevo y comprobar que no rompe el original.
+- [ ] Usar `rate` e `increase` en PromQL y explicar cuándo conviene cada uno.
+- [ ] Explicar cómo detecta la cadena hash una manipulación y sus límites.
+- [ ] Añadir tests con casos válidos, inválidos y límite, y ejecutarlos con pytest.
+- [ ] Detectar y proponer cómo tratar lecturas duplicadas tras reanudar el Codespace.
 
 Siguiente nivel: [Tareas y preguntas avanzadas](08_retos_avanzados.md).
